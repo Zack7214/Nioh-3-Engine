@@ -36,7 +36,11 @@ static inline void EwKeyFormat(const EwKey* k, char* b, size_t n) {
 static inline int EwKeyParse(const char* s, EwKey* k) {  // 1 = a key, 0 = empty / malformed (k cleared)
     unsigned id = 0, idx = 0; unsigned long long ser = 0;
     memset(k, 0, sizeof *k); k->idx = EW_NONE;
+#ifdef _MSC_VER
+    if (!s || !*s || sscanf_s(s, "%x,%llx,%u", &id, &ser, &idx) != 3 || !id || id >= 0xFFFF) return 0;
+#else
     if (!s || !*s || sscanf(s, "%x,%llx,%u", &id, &ser, &idx) != 3 || !id || id >= 0xFFFF) return 0;
+#endif
     k->id = (uint16_t)id; k->serial = ser; k->idx = idx;
     return 1;
 }
@@ -87,15 +91,15 @@ static inline int EwNext(const uint32_t* ring, int k, uint32_t skip) {
     return -1;
 }
 // A game slot holds a weapon that is not in the ring: the player changed it with the game's equipment menu (or the ring is new).
-// It becomes the ring position that slot held last (the menu edits "the weapon loaded there"); never knowing that, position j.
-// A position whose weapon sits in the other game slot is never overwritten: then the first empty extra position, or nothing.
+// It becomes the ring position that slot held last (the menu edits "the weapon loaded there"). Not knowing that: position j if it is
+// empty, else the first empty extra position (a weapon picked in the mod menu is never overwritten), else nothing.
 static inline EwPlan EwCapture(const EwState* s) {
     EwPlan r = {EW_OP_NONE, -1, EW_NONE, -1};
     for (int j = 0; j < 2; ++j) {
         const uint32_t c = s->nat[j];
         if (c == EW_NONE || EwFind(s->ring, c) >= 0 || s->loaded[j] <= -2) continue;
         int p = s->loaded[j] >= 0 && s->loaded[j] < EW_MAXPOS ? s->loaded[j] : j;
-        if (s->ring[p] != EW_NONE && s->ring[p] == s->nat[1 - j]) {
+        if (s->ring[p] != EW_NONE && (s->ring[p] == s->nat[1 - j] || s->loaded[j] < 0)) {  // never overwrite a weapon we did not see in this slot
             p = -1;
             for (int q = 2; q < EW_MAXPOS; ++q) if (s->ring[q] == EW_NONE) { p = q; break; }
         }

@@ -86,6 +86,8 @@ int main(void) {
     p = EwPlanTick(&s, 1, 0); expect(p.op == EW_OP_NONE, "ring full and position busy: no capture, no cycle (held weapon not in ring)");
     s = St(N, N, N, N, 100, 101, 0);
     p = EwPlanTick(&s, 0, 0); expect(p.op == EW_OP_NONE, "feature OFF and no restore: nothing at all");
+    s = St(500, N, N, N, 100, 101, 0);  // weapon 1 picked in the mod menu (500, not in a game slot), then ON: slot 0's weapon goes to position 3
+    p = EwPlanTick(&s, 1, 0); expect(p.op == EW_OP_CAPTURE && p.slot == 0 && p.pos == 2 && p.idx == 100, "a mod menu pick is never overwritten");
 
     // ---- mod menu re-pick of the held weapon's position (detached slot): no capture back, the cycle goes on from that position
     s = St(100, 101, 102, N, 102, 101, 0);  // holding C (position 3) in slot 0
