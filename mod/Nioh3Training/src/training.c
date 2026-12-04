@@ -6654,6 +6654,7 @@ N3T_API int Nioh3Training_AutoMoves(uint32_t chr, void* out, int cap, int abi) {
 #include "practice_freeze.h"
 #include "practice_freeze_game.h"  // user #22589: Practice freeze + frame advance (F9 / F6, Practice hub rows)
 #include "boss_hotkeys_game.h"  // human 2026-12-03: boss action keyboard shortcuts (Num 1..5, [Practice] BossKey*)
+#include "extra_weapons_game.h"  // 2026-12-04 Extra weapon slots ([ExtraWeapons] Enabled, default 0 = nothing read or changed)
 #include "hazard_guard_game.h"
 #include "field_hold.h"
 // #89181: same-world field teleport. The stage can already be state 5 while the destination cell
@@ -6881,6 +6882,7 @@ static __attribute__((noinline)) uint64_t h_pump(uint64_t c, uint64_t d, uint64_
     __try { RqTick(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log("MENU request tick exception %08lX", GetExceptionCode()); }
     __try { SpPruneTick(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log("PRUNE tick exception %08lX", GetExceptionCode()); }  // crash 2026-10-18
     __try { ScwTick(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log("SOULCORE swap tick exception %08lX", GetExceptionCode()); InterlockedExchange(&g_scw_req, 0); }  // human #129277
+    __try { EwTick(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log("EXTRA WEAPONS tick exception %08lX - off for this session", GetExceptionCode()); InterlockedExchange(&g_ew_status, -1); }  // 2026-12-04 Extra weapon slots
     __try { SumNoDeathTick(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log("SUMNODEATH tick exception %08lX", GetExceptionCode()); }  // user #13197
     __try { StanceTimerTick(); SphTick(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log("SUMPASSIVE tick exception %08lX", GetExceptionCode()); for (int k = 0; k < N3T_SLOTS; ++k) g_sph[k].phase = 0; }  // user #13164
     __try { SpawnTick(); } __except (EXCEPTION_EXECUTE_HANDLER) { Log("SPAWN tick exception %08lX", GetExceptionCode()); g_sp.active = 0; }
@@ -6948,6 +6950,7 @@ static DWORD WINAPI Worker(LPVOID x) {
         SmLoadIni(ini);  // #126502 style meter
         BnLoadIni(ini);  // human 2026-12-03 boss HP / Ki numbers
         BhkLoadIni(ini);  // human 2026-12-03 boss action keyboard shortcuts
+        EwLoadIni(ini);  // 2026-12-04 Extra weapon slots
         NkmLoadIni(ini);  // user #23400 negative Ki meter
         FzLoadIni(ini);  // user #22589 Practice freeze keys
         { HANDLE t = CreateThread(0, 0, FzKeyThread, 0, 0, 0); if (t) CloseHandle(t); }
