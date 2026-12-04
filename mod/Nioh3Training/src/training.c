@@ -2,6 +2,7 @@
 // Command file <game>\Nioh3Training.cmd (one command per line, consumed on the game thread), log <game>\Nioh3Training.log.
 // Commands:
 //   pos                         log player position
+//   ew [2 bag]                  Extra weapon slots probe (extra_weapons_game.h): log slots / style / in-hand bytes / ring; '2 bag' = equip that bag weapon into the put-away slot
 //   spawn charId [dist] [owner]  load the character's resources (Load::Character native) then CreateDynamic next to the player
 //   dyn a0 a4 a5 a6 [fwd]       native CharacterCreateDynamic 1C0C5E0(a0, &{player+fwd}, yaw, a4, a5, a6)
 //   act id                      ActivatePlacement 1180740(id, 0, 0, 0)
@@ -5094,13 +5095,16 @@ static void PhaseTick(void) {
     }
     if (now - g_ms.t0 > g_ms.window) { Log("PHASE window of %lu ms over", g_ms.window); g_ms.active = 0; }
 }
+static void EwCmd(int mode, long long arg);  // extra_weapons_game.h (2026-12-04): 'ew' / 'ew 2 <bag>' probe
 static __attribute__((noinline)) void Exec(char* line) {
     char op[32] = {0}; long long a[6] = {0};
     int n = sscanf(line, "%31s %lli %lli %lli %lli %lli %lli", op, &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]);
     if (n < 1) return;
     float pos[4] = {0};
     __try {
-        if (!strcmp(op, "gate")) {  // spawn the return gate now (test)
+        if (!strcmp(op, "ew")) {  // 2026-12-04 Extra weapon slots probe: 'ew' logs what the feature reads; 'ew 2 <bag>' equips that weapon into the put-away slot
+            EwCmd(n >= 2 ? (int)a[0] : 1, a[1]);
+        } else if (!strcmp(op, "gate")) {  // spawn the return gate now (test)
             Log("CMD gate -> %d", GateSpawn("command"));
         } else if (!strcmp(op, "pos")) {
             uint64_t ch = PlayerChar(); int ok = PlayerPos(pos);

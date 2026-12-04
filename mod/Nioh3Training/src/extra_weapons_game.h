@@ -33,6 +33,7 @@ static volatile LONG g_ew_reqOn, g_ew_reqStyle, g_ew_reqPos, g_ew_reqIdx;  // on
 static SRWLOCK g_ew_lock = SRWLOCK_INIT;
 static EwSnap g_ew_snap;
 static int g_ew_fails;
+static uint8_t g_ew_skip[2][EW_MAXPOS];       // ring entry the pre-check refused this session (left out of the cycle until it is edited / ON again)
 static const char* const kEwStyleKey[2] = {"Samurai", "Ninja"};
 
 static void EwSaveKey(int s, int p) {
@@ -222,6 +223,7 @@ static void EwRing(int s, uint32_t ring[EW_MAXPOS], uint8_t* state) {
                 i, g_ew_key[s][p].idx, (unsigned long long)g_ew_key[s][p].serial, (unsigned long long)g_ew_ser[i]);
             g_ew_key[s][p].idx = i; g_ew_key[s][p].serial = g_ew_ser[i]; EwSaveKey(s, p);
         }
+        if (i != EW_NONE && g_ew_skip[s][p]) { i = EW_NONE; st = EW_ST_SKIP; }
         ring[p] = i;
         if (state) state[p] = st;
     }
@@ -229,7 +231,7 @@ static void EwRing(int s, uint32_t ring[EW_MAXPOS], uint8_t* state) {
 static void EwSetKey(int s, int p, uint32_t i, const char* why) {
     EwKey k = {0, 0, EW_NONE};
     if (i != EW_NONE && i < g_ew_n) { k.id = g_ew_ids[i]; k.serial = g_ew_ser[i]; k.idx = i; }
-    g_ew_key[s][p] = k; EwSaveKey(s, p);
+    g_ew_key[s][p] = k; EwSaveKey(s, p); g_ew_skip[s][p] = 0;
     for (int j = 0; j < 2; ++j) if (g_ew_loaded[s][j] == p) g_ew_loaded[s][j] = -2 - p;  // that game slot no longer holds position p's weapon
     if (k.id) Log("EXTRA WEAPONS: %s weapon %d = %s (item %X, bag %u, serial %llX) - %s", kEwStyleKey[s], p + 1, EwLogName(k.id), k.id, i, (unsigned long long)k.serial, why);
     else Log("EXTRA WEAPONS: %s weapon %d cleared - %s", kEwStyleKey[s], p + 1, why);
@@ -274,7 +276,7 @@ static __attribute__((noinline)) int EwEquip(uint64_t ctx, uint64_t inv, int set
     if (idx >= g_ew_n || idx == other || !EwIsWeapon(id, set) || !EwRd(EwRec(inv, idx) + 0xE8 + (uint64_t)set * 4, &mark, 4) || mark != 0x11) {
         Log("EXTRA WEAPONS: %s weapon %d (bag %u item %X) not put in slot %d: %s", kEwStyleKey[set], pos + 1, idx, id, slot + 1,
             idx == other ? "it is in the other slot" : mark != 0x11 ? "the game has it equipped elsewhere" : "not a weapon of this style now");
-        return 0;
+        return -1;
     }
     int ok = 0;
     __try {
@@ -297,7 +299,7 @@ static void EwTick(void) {
         for (int s = 0; s < 2; ++s) if (!EwKeyEmpty(&g_ew_key[s][2]) || !EwKeyEmpty(&g_ew_key[s][3]) || !EwKeyEmpty(&g_ew_key[s][4]) || !EwKeyEmpty(&g_ew_key[s][5])) { g_ew_restore[s] = 1; EwSaveRestore(s); }
         Log("EXTRA WEAPONS: turned OFF - restore of weapons 1 / 2 pending: Samurai %d, Ninja %d", (int)g_ew_restore[0], (int)g_ew_restore[1]);
     }
-    if (!wasOn && on) { Log("EXTRA WEAPONS: turned ON"); for (int s = 0; s < 2; ++s) if (g_ew_restore[s]) { g_ew_restore[s] = 0; EwSaveRestore(s); } }
+    if (!wasOn && on) { Log("EXTRA WEAPONS: turned ON"); memset(g_ew_skip, 0, sizeof g_ew_skip); for (int s = 0; s < 2; ++s) if (g_ew_restore[s]) { g_ew_restore[s] = 0; EwSaveRestore(s); } }
     wasOn = on;
     const int menu = g_ew_want && now - (DWORD)g_ew_want < 3000;
     if (!on && !g_ew_restore[0] && !g_ew_restore[1] && !menu && !g_ew_reqOn) return;  // OFF: nothing is read or called
@@ -314,6 +316,14 @@ static void EwTick(void) {
     // act only in plain solo play with a known weapon in hand, after SettleMs without any change
     const int acting = on || g_ew_restore[0] || g_ew_restore[1];
     const uint32_t n0 = pcOk ? EwNat(inv, style, 0) : EW_NONE, n1 = pcOk ? EwNat(inv, style, 1) : EW_NONE;
+    if (acting && pcOk) {  // one line per weapon switch / style change seen (checks the in-hand reading live)
+        static int ls = -1, la = -1;
+        if (style != ls || active != la) {
+            Log("EXTRA WEAPONS: now %s, game slot %d in hand (slot 1 bag %d, slot 2 bag %d)%s", kEwStyleKey[style], active + 1,
+                n0 == EW_NONE ? -1 : (int)n0, n1 == EW_NONE ? -1 : (int)n1, ls == style ? " - weapon switch seen" : "");
+            ls = style; la = active;
+        }
+    }
     int why = 0;
     if (acting) {
         const uint64_t sg = ((uint64_t)(style & 3) << 62) ^ ((uint64_t)(active & 3) << 60) ^ ((uint64_t)n0 << 30) ^ n1 ^ ((uint64_t)(paused != 0) << 59) ^ ((uint64_t)(alt & 2) << 57);
@@ -358,7 +368,9 @@ static void EwTick(void) {
         Log("EXTRA WEAPONS: %s weapons 1 and 2 are back in the game's two slots", kEwStyleKey[style]);
     } else if (pl.op == EW_OP_EQUIP) {
         tEquip = now;
-        if (EwEquip(ctx, inv, style, pl.slot, pl.idx, pl.pos, on ? "next in the ring" : "restore after OFF")) { g_ew_loaded[style][pl.slot] = pl.pos; g_ew_fails = 0; }
+        const int r = EwEquip(ctx, inv, style, pl.slot, pl.idx, pl.pos, on ? "next in the ring" : "restore after OFF");
+        if (r > 0) { g_ew_loaded[style][pl.slot] = pl.pos; g_ew_fails = 0; }
+        else if (r < 0) { if (pl.pos >= 0 && pl.pos < EW_MAXPOS) g_ew_skip[style][pl.pos] = 1; Log("EXTRA WEAPONS: %s weapon %d left out until it is picked again", kEwStyleKey[style], pl.pos + 1); }
         else if (++g_ew_fails >= 5) {
             InterlockedExchange(&g_ew_status, -1);
             Log("EXTRA WEAPONS: 5 equips in a row did not work - off for this session (nothing more is changed)");
@@ -405,4 +417,36 @@ N3T_API int Nioh3Training_EwName(int itemId, char* out, int cap) {  // 1 = name 
     const char* s = itemId > 0 && itemId < 0xFFFF ? EwNameCached((uint16_t)itemId) : 0;
     if (!s || !out || cap < 2) return 0;
     snprintf(out, (size_t)cap, "%s", s); return 1;
+}
+
+// ---- Nioh3Training.cmd probe (game thread): 'ew' = log everything this feature reads (read only, works with Enabled 0);
+// 'ew 2 <bag>' = put that bag weapon into the slot you are NOT holding (current style), with every check of the automatic path.
+static void EwCmd(int mode, long long arg) {
+    if (!EwReady()) { Log("CMD ew: feature code check failed (see the EXTRA WEAPONS line above)"); return; }
+    uint64_t ctx = 0; const uint64_t inv = EwInv(&ctx), pc = EwPc();
+    if (!inv || !EwReadBag(inv)) { Log("CMD ew: no save loaded (inventory not readable)"); return; }
+    EwDiag();
+    int32_t style = -1, invStyle = -1, pcStyle2c = -1; uint8_t alt = 0, by[2] = {0, 0};
+    if (pc) { EwRd(pc + 0x2470, &style, 4); EwRd(pc + 0x2C, &pcStyle2c, 4); EwRd(pc + 0x188, &alt, 1); EwRd(pc + 0x14F8, &by[0], 1); EwRd(pc + 0xF70 + 0x14F8, &by[1], 1); }
+    EwRd(inv + 0x23B62C, &invStyle, 4);
+    Log("CMD ew: pc %llX style [pc+2470]=%d [pc+2C]=%d [inv+23B62C]=%d, [pc+188]=%02X (bit 2 = slots 3/4), in-hand bytes Samurai %u Ninja %u, online %d, KeepGear %d",
+        (unsigned long long)pc, style, pcStyle2c, invStyle, alt, by[0], by[1], EwOnline(), Nioh3Training_KeepGear());
+    int bud = 64;
+    for (int set = 0; set < 2; ++set) {
+        for (int j = 0; j < 4; ++j) {
+            const uint32_t i = EwNat(inv, set, j); uint32_t mk[2] = {0, 0}; uint16_t id = i < g_ew_n ? g_ew_ids[i] : 0;
+            if (i < g_ew_n) { EwRd(EwRec(inv, i) + 0xE8, mk, 8); EwNameEnsure(id, &bud); }
+            Log("CMD ew: %s game slot %d: bag %d item %X %s serial %llX markers %X/%X kind %02X", kEwStyleKey[set], j + 1, i == EW_NONE ? -1 : (int)i, id,
+                id ? EwLogName(id) : "-", i < g_ew_n ? (unsigned long long)g_ew_ser[i] : 0ull, mk[0], mk[1], id ? EwKind(id) : 0);
+        }
+        uint32_t ring[EW_MAXPOS]; uint8_t st[EW_MAXPOS]; EwRing(set, ring, st);
+        for (int p = 0; p < EW_MAXPOS; ++p) if (st[p] != EW_ST_EMPTY)
+            Log("CMD ew: %s weapon %d: item %X %s -> bag %d (state %d)", kEwStyleKey[set], p + 1, g_ew_key[set][p].id, EwLogName(g_ew_key[set][p].id), ring[p] == EW_NONE ? -1 : (int)ring[p], st[p]);
+        int w = 0; for (uint32_t i = 0; i < g_ew_n; ++i) w += EwIsWeapon(g_ew_ids[i], set);
+        Log("CMD ew: %s: %d weapons in the bag", kEwStyleKey[set], w);
+    }
+    if (mode != 2) return;
+    if (!pc || (style != 0 && style != 1) || invStyle != style || (alt & 2) || EwOnline()) { Log("CMD ew 2: not now (no player, style changing, slots 3/4 in use or online)"); return; }
+    const int active = by[style] ? 0 : 1;
+    EwEquip(ctx, inv, style, 1 - active, (uint32_t)arg, -1, "manual 'ew 2' command");
 }

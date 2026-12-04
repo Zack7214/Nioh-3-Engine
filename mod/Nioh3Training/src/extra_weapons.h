@@ -149,7 +149,7 @@ static inline EwPlan EwPlanTick(const EwState* s, int on, int restore) {
 }
 
 // ---- menu snapshot (Nioh3Training_EwSnapshot; same layout in C and C++) -----------------------------------------------------------
-enum { EW_ST_EMPTY = 0, EW_ST_OK = 1, EW_ST_MISSING = 2, EW_ST_BAD = 3 };  // ring entry: empty / owned weapon / not in the bag now / not a weapon of this style
+enum { EW_ST_EMPTY = 0, EW_ST_OK = 1, EW_ST_MISSING = 2, EW_ST_BAD = 3, EW_ST_SKIP = 4 };  // ring entry: empty / owned weapon / not in the bag now / not a weapon of this style / refused this session
 typedef struct {
     uint32_t size;               // sizeof(EwSnap) of the writer (version check)
     int32_t ok;                  // 1 = a save is loaded and readable

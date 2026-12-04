@@ -29,6 +29,13 @@ void EwWeaponName(uint16_t id, char* b, size_t n) {
     if (!id) { snprintf(b, n, "(empty)"); return; }
     if (!f || f(id, b, (int)n) != 1 || !b[0]) snprintf(b, n, "Weapon %X", id);
 }
+void EwPickName(int s, uint32_t idx, uint16_t id, char* b, size_t n) {  // name, plus the bag number when you own two of the same weapon
+    EwWeaponName(id, b, n);
+    if (!id || idx == EW_NONE) return;
+    int same = 0;
+    for (int i = 0; i < g_ewSnap.nown[s] && i < EW_MAXOWN; ++i) same += g_ewSnap.ownId[s][i] == id;
+    if (same > 1) { const size_t l = strlen(b); snprintf(b + l, l < n ? n - l : 0, " #%u", (unsigned)idx); }
+}
 uint16_t EwOwnId(int s, uint32_t idx) {
     for (int i = 0; i < g_ewSnap.nown[s] && i < EW_MAXOWN; ++i) if (g_ewSnap.own[s][i] == idx) return g_ewSnap.ownId[s][i];
     return 0;
@@ -72,7 +79,7 @@ bool EwChange(int item, int dir) {  // dir 0 = A
     const uint32_t pick = g_ewPick[s][p];
     const int q = set ? set(s, p, pick == EW_NONE ? -1 : (int)pick) : -1;
     if (q == 1) g_ewPicking[s] &= ~(1u << p);
-    char nm[EW_NAME]; EwWeaponName(pick == EW_NONE ? 0 : EwOwnId(s, pick), nm, sizeof nm);
+    char nm[EW_NAME + 8]; EwPickName(s, pick, pick == EW_NONE ? 0 : EwOwnId(s, pick), nm, sizeof nm);
     Log("Rematch: menu Extra weapon slots %s weapon %d = %s (bag %d) -> %d", EwStyleName(s), p + 1, nm, pick == EW_NONE ? -1 : (int)pick, q);
     if (q == 1) snprintf(g_msg, sizeof g_msg, "%s weapon %d: %s. Saved.%s", EwStyleName(s), p + 1, nm,
                          p < 2 ? " (Weapons 1 / 2 are your game slots: the new one goes in when that slot is not in your hands.)" : "");
@@ -96,19 +103,20 @@ bool EwRowText(int item, bool sel, const char* mk, char* buf, size_t n, uint32_t
     }
     const int p = item - kItEwPosBase;
     if (!ok) { snprintf(buf, n, "%s Weapon %d: (load a save)", mk, p + 1); *color = cDim; return true; }
-    char nm[EW_NAME], tag[40] = "";
+    char nm[EW_NAME + 8], tag[48] = "";
     const uint32_t idx = g_ewSnap.ringIdx[s][p];
     const uint8_t st = g_ewSnap.ringState[s][p];
     if (g_ewPicking[s] >> p & 1) {
         const uint32_t pk = g_ewPick[s][p];
-        EwWeaponName(pk == EW_NONE ? 0 : EwOwnId(s, pk), nm, sizeof nm);
+        EwPickName(s, pk, pk == EW_NONE ? 0 : EwOwnId(s, pk), nm, sizeof nm);
         snprintf(buf, n, "%s Weapon %d: -> %s   A: set, Left / Right: pick", mk, p + 1, nm);
         *color = sel ? cWhite : cYellow;
         return true;
     }
-    EwWeaponName(g_ewSnap.ringId[s][p], nm, sizeof nm);
+    EwPickName(s, idx, g_ewSnap.ringId[s][p], nm, sizeof nm);
     if (st == EW_ST_MISSING) snprintf(tag, sizeof tag, "  (not in your inventory)");
     else if (st == EW_ST_BAD) snprintf(tag, sizeof tag, "  (not a %s weapon)", EwStyleName(s));
+    else if (st == EW_ST_SKIP) snprintf(tag, sizeof tag, "  (could not be equipped: pick again)");
     else if (st == EW_ST_OK && g_ewSnap.style == s && g_ewSnap.active >= 0 && g_ewSnap.nat[s][g_ewSnap.active] == idx) snprintf(tag, sizeof tag, "  (in your hands)");
     else if (st == EW_ST_OK && (g_ewSnap.nat[s][0] == idx || g_ewSnap.nat[s][1] == idx)) snprintf(tag, sizeof tag, "  (in a game slot)");
     snprintf(buf, n, "%s Weapon %d%s: %s%s   Left / Right: pick", mk, p + 1, p < 2 ? " (game slot)" : "", st == EW_ST_EMPTY ? "(empty)" : nm, tag);
