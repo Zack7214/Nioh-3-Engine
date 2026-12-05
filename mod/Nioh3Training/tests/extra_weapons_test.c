@@ -56,19 +56,21 @@ int main(void) {
     expect(EwComboPressed(0, EW_PAD_R1 | EW_PAD_RIGHT), "both in the same poll");
     expect(!EwComboPressed(EW_PAD_RIGHT, EW_PAD_R1 | EW_PAD_RIGHT), "right first, then R1: nothing");
 
-    // ---- press: ring A=100 B=101 C=102 D=103
-    s = St(100, 101, 102, N, 100, 101, 0);  // A in hand (slot 0), B in slot 1: next is C (B skipped), into the hands slot
-    p = EwPressNext(&s); expect(p.op == EW_OP_EQUIP && p.slot == 0 && p.idx == 102 && p.pos == 2, "A in hand: C into your hands (B in the other slot is skipped)");
-    s = St(100, 101, 102, N, 102, 101, 0);
-    p = EwPressNext(&s); expect(p.op == EW_OP_EQUIP && p.slot == 0 && p.idx == 100, "C in hand: wraps to A");
+    // ---- press: ring A=100 B=101 C=102 D=103; the next weapon goes into the put-away slot, then the game's switch draws it
+    s = St(100, 101, 102, N, 100, 101, 0);  // A in hand (slot 0), B in slot 1: B is next and already there: switch only
+    p = EwPressNext(&s); expect(p.op == EW_OP_SWITCH && p.slot == 1 && p.idx == 101 && p.pos == 1, "A in hand, B ready: just the game's switch");
+    s = St(100, 101, 102, N, 100, 101, 1);  // B in hand (slot 1), A in slot 0: C into slot 0
+    p = EwPressNext(&s); expect(p.op == EW_OP_EQUIP && p.slot == 0 && p.idx == 102 && p.pos == 2, "B in hand: C into the put-away slot");
+    s = St(100, 101, 102, N, 102, 101, 0);  // C in hand: wraps to A, into slot 1
+    p = EwPressNext(&s); expect(p.op == EW_OP_EQUIP && p.slot == 1 && p.idx == 100, "C in hand: wraps to A");
     s = St(100, 101, 102, 103, 102, 101, 0);
-    p = EwPressNext(&s); expect(p.op == EW_OP_EQUIP && p.idx == 103, "C in hand with D: D next");
-    s = St(100, 101, 102, N, 101, 100, 1);  // B in hand (slot 1), A in slot 0: C into slot 1
-    p = EwPressNext(&s); expect(p.op == EW_OP_EQUIP && p.slot == 1 && p.idx == 102, "the slot in your hands is the one replaced");
+    p = EwPressNext(&s); expect(p.op == EW_OP_EQUIP && p.slot == 1 && p.idx == 103, "C in hand with D: D next");
     s = St(100, 101, N, N, 100, 101, 0);
-    p = EwPressNext(&s); expect(p.op == EW_OP_NONE, "only the two game weapons: nothing to change to");
-    s = St(100, 101, 102, N, 300, 101, 0); s.loaded[0] = -1;  // a weapon not in the list in hand: first list weapon not in the other slot
-    p = EwPressNext(&s); expect(p.op == EW_OP_EQUIP && p.idx == 100, "held weapon not in the list: from weapon 1");
+    p = EwPressNext(&s); expect(p.op == EW_OP_SWITCH && p.idx == 101, "only two weapons: same as the game's switch");
+    s = St(100, N, N, N, 100, 101, 0); s.ring[1] = N;
+    p = EwPressNext(&s); expect(p.op == EW_OP_NONE, "one weapon only: nothing");
+    s = St(100, 101, 102, N, 300, 101, 0); s.loaded[0] = -1;  // held weapon not in the list: from weapon 1
+    p = EwPressNext(&s); expect(p.op == EW_OP_EQUIP && p.slot == 1 && p.idx == 100, "held weapon not in the list: from weapon 1");
     s.active = 7; p = EwPressNext(&s); expect(p.op == EW_OP_NONE, "unknown hands slot: nothing");
 
     // ---- capture: new ring
@@ -97,7 +99,7 @@ int main(void) {
     s = St(100, 101, 102, N, 102, 101, 0);  // holding C (position 3) in slot 0
     s.ring[2] = 103; s.loaded[0] = -2 - 2;   // the menu set position 3 = D while C is in hand
     p = EwPlanTick(&s, 1, 0); expect(p.op == EW_OP_NONE, "re-picked held position: no capture of C");
-    p = EwPressNext(&s); expect(p.op == EW_OP_EQUIP && p.slot == 0 && p.idx == 100, "press after a re-pick: next after position 3 is A");
+    p = EwPressNext(&s); expect(p.op == EW_OP_EQUIP && p.slot == 1 && p.idx == 100, "press after a re-pick: next after position 3 is A");
     s.nat[0] = 103; EwSync(&s);
     expect(s.loaded[0] == 2, "detached slot attaches again once it holds a ring weapon");
 

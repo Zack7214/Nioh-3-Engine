@@ -125,8 +125,8 @@ bool EwRowText(int item, bool sel, const char* mk, char* buf, size_t n, uint32_t
 }
 const char* EwFooter(int item) {
     if (item == kItEwOn)
-        return "ON: hold R1 / RB and press d-pad right: the weapon in your hands becomes the next one of your list (up to 6 per style), with the "
-               "game's own equip. The game's own weapon switch is not changed. Solo only (waits online). OFF (default): weapons 1 and 2 come back. Saved.";
+        return "ON: hold R1 / RB and press d-pad right: you swap to the next weapon of your list (up to 6 per style) with the game's own swap. "
+               "The game's own weapon switch is not changed (it goes back to the weapon you held before). Solo only. OFF (default): weapons 1 and 2 come back. Saved.";
     if (item == kItEwStyle) return "Which list the rows below show: Samurai or Ninja. Each style has its own weapons; a weapon must be usable in that style.";
     if (item >= kItEwPosBase && item < kItEwPosBase + EW_MAXPOS)
         return "Left / Right: pick one of your weapons (or empty), A: set. Weapons 1 / 2 start as the two in your game slots. Also: switch to a weapon "

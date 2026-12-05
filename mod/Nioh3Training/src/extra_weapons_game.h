@@ -15,6 +15,10 @@
 //           game uses slots 2 / 3 instead: then this feature waits). The game's switch (input 4 -> 846FBC -> 845970) only flips that byte.
 //   Player = [[G]+0x11B0], decoded from 723018 (the call at the top of 215BE10). Item rows: F4DBC([[db]+0x68], id) (the call 215BB8C makes),
 //           db decoded from 215BB8C. Name: TextGetById(34E3B8(row)) (34E3B8 = the item name id the game's UI uses).
+//   846FBC SwitchRequest(ctrl, slot 0..3, float, flag): the game's own weapon switch request (sets ctrl+0xA40 pending, +0xA44 slot, +0xA4C,
+//           +0xA50; returns 0 when that slot is already in hand). The swap button (input 4, 2F945C) calls 8458EC CanSwitch(ctrl) then
+//           846FBC(ctrl, other slot, 1.0f, 0); the game's own update (8458AA -> 845970) then plays the swap. ctrl = [[player+0x3B0]+8]
+//           (script native at 2040E1C), checked: [ctrl+0xE0] == player.
 //   Online: [[pm]+0x34] 1 or 2 (pm decoded from 85930) = co-op / online: nothing is changed then.
 // Save safety: weapons only change slot, through the game's own equip routine, and only the slot that is NOT in your hands. No item is
 // created, removed or duplicated; no native array grows. A save written while an extra weapon is loaded simply has that weapon equipped.
@@ -26,7 +30,7 @@ static EwKey g_ew_key[2][EW_MAXPOS];          // game thread only
 static int g_ew_loaded[2][2] = {{-1, -1}, {-1, -1}};
 static volatile LONG g_ew_status = 1;          // 1 not checked, 0 ready, -1 off for this session
 static char g_ew_ini[MAX_PATH];
-static uintptr_t g_ew_fnEquip, g_ew_fnRow, g_ew_fnName;
+static uintptr_t g_ew_fnEquip, g_ew_fnRow, g_ew_fnName, g_ew_fnSwReq, g_ew_fnSwCan;
 static uint64_t g_ew_gPlayer, g_ew_gDb, g_ew_gPm; static uint32_t g_ew_plOff;
 static volatile LONG g_ew_want;                // GetTickCount of the last menu snapshot request
 static volatile LONG g_ew_reqOn, g_ew_reqStyle, g_ew_reqPos, g_ew_reqIdx;  // one menu edit for the game thread
@@ -105,6 +109,11 @@ static __attribute__((noinline)) const char* EwVerifyWhy(void) {
     g_ew_gPm = EwRel(B + Grva(0x85930), 3, 7);
     if (!Grva(0x4751530) || !Grva(0x5A4B04)) return "inventory / text address not found";
     g_ew_fnName = Grva(0x34E3B8) && EwBytes(B + Grva(0x34E3B8), "48 83 EC 28 44 8B 49 74 4C 8B C1 45 85 C9 0F 85 ?? ?? ?? ?? 41 8B 40 68 48 83 C4 28 C3") ? B + Grva(0x34E3B8) : 0;
+    if (!Grva(0x846FBC) || !EwBytes(B + Grva(0x846FBC), "83 FA 03 77 4C 48 8B 81 E0 00 00 00 4C 8B 90 A0 03 00 00 49 63 82 70 24 00 00 4C 69 C0 70 0F 00 00 33 C0 43 38 84 10 F8 14 00 00 0F 94 C0 3B D0 74 1F F3 0F 11 91 4C 0A 00 00 B0 01 C6 81 40 0A 00 00 01 89 91 44 0A 00 00 44 88 89 50 0A 00 00 C3"))
+        return "weapon switch request 846FBC differs";
+    if (!Grva(0x8458EC) || !EwBytes(B + Grva(0x8458EC), "48 8B 81 E8 00 00 00 48 85 C0 74 16 48 8B 40 20 48 85 C0 74 0D 8B 80 10 01 00 00 48 0F BA E0 0D 72 03 B0 01 C3 32 C0 C3"))
+        return "weapon switch check 8458EC differs";
+    g_ew_fnSwReq = B + Grva(0x846FBC); g_ew_fnSwCan = B + Grva(0x8458EC);
     g_ew_fnEquip = eq;
     return 0;
 }
@@ -130,6 +139,21 @@ static uint64_t EwInv(uint64_t* ctxOut) {
     if (!Rd64(B + Grva(0x4751530), &ctx) || ctx < 0x10000ull || !Rd64(ctx, &inv) || inv < 0x10000ull) return 0;
     if (ctxOut) *ctxOut = ctx;
     return inv;
+}
+static uint64_t EwActor(void) {
+    uint64_t t = 0, pl = 0;
+    if (!Rd64(g_ew_gPlayer, &t) || !t || !Rd64(t + g_ew_plOff, &pl) || pl < 0x10000ull) return 0;
+    return pl;
+}
+// The game's own weapon switch to `slot` (what its swap button does once pressed): 1 = queued, 0 = the game said not now / no change.
+static __attribute__((noinline)) int EwSwitchTo(int slot, const char** why) {
+    const uint64_t pl = EwActor(); uint64_t t = 0, ctrl = 0, back = 0;
+    if (!pl || !Rd64(pl + 0x3B0, &t) || t < 0x10000ull || !Rd64(t + 8, &ctrl) || ctrl < 0x10000ull || !Rd64(ctrl + 0xE0, &back) || back != pl) { *why = "player controller not found"; return 0; }
+    __try {
+        if (!((char (*)(uint64_t))g_ew_fnSwCan)(ctrl)) { *why = "the game blocks weapon switches right now"; return 0; }
+        if (!((char (*)(uint64_t, int, float, char))g_ew_fnSwReq)(ctrl, slot, 1.0f, 0)) { *why = "that slot is already in your hands"; return 0; }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { *why = "fault"; return 0; }
+    *why = ""; return 1;
 }
 static uint64_t EwPc(void) {
     uint64_t t = 0, pl = 0, pc = 0;
@@ -296,6 +320,7 @@ static int EwPadButtons(void) {
 }
 static void EwTick(void) {
     static DWORD last, tChange, tEquip, tPress; static uint64_t sig; static int wasOn = -1; static uint16_t padPrev;
+    static int swSlot = -1, swPos = -1; static LONG swTick; static const char* block = "";
     const DWORD now = GetTickCount();
     const int on = g_ew_on != 0;
     if (on) {  // R1 / RB + d-pad right, every pump tick (a quick tap is shorter than the 50 ms tick below)
@@ -303,7 +328,12 @@ static void EwTick(void) {
         if (EwComboPressed(padPrev, pb)) tPress = now | 1;
         padPrev = pb;
     } else { padPrev = 0; tPress = 0; }
-    if (tPress && now - tPress > 600) { Log("EXTRA WEAPONS: R1 + right ignored (not now: menu open, paused, loading, style change, slots 3 / 4, online or arena trip)"); tPress = 0; }
+    if (swSlot >= 0 && g_ticks != swTick) {  // the frame after our equip: the game's own switch to that slot
+        const char* w = ""; const int ok = on && EwSwitchTo(swSlot, &w);
+        Log("EXTRA WEAPONS: R1 + right: switch to slot %d (weapon %d) %s%s", swSlot + 1, swPos + 1, ok ? "queued with the game's own swap" : "not done: ", ok ? "" : on ? w : "turned OFF");
+        swSlot = -1;
+    }
+    if (tPress && now - tPress > 600) { Log("EXTRA WEAPONS: R1 + right ignored (%s)", block[0] ? block : "?"); tPress = 0; }
     if (now - last < 50) return;
     last = now;
     if (wasOn < 0) wasOn = on;
@@ -315,11 +345,11 @@ static void EwTick(void) {
     wasOn = on;
     const int menu = g_ew_want && now - (DWORD)g_ew_want < 3000;
     if (!on && !g_ew_restore[0] && !g_ew_restore[1] && !menu && !g_ew_reqOn) return;  // OFF: nothing is read or called
-    if (!EwReady()) { if (menu) EwSnapNotReady(-1); return; }
+    if (!EwReady()) { if (menu) EwSnapNotReady(-1); block = "feature off: game code check failed"; return; }
     const uint8_t* gs = GameState();
     const int loading = !gs || gs[2], paused = gs && (gs[3] || gs[4]);
     uint64_t ctx = 0; const uint64_t inv = loading ? 0 : EwInv(&ctx);
-    if (!inv) { if (menu) EwSnapNotReady(0); tChange = now; return; }
+    if (!inv) { if (menu) EwSnapNotReady(0); tChange = now; block = "loading / no save"; return; }
     const uint64_t pc = EwPc();
     int32_t style = -1, invStyle = -1; uint8_t alt = 0, b = 0;
     const int pcOk = pc && EwRd(pc + 0x2470, &style, 4) && (style == 0 || style == 1) && EwRd(inv + 0x23B62C, &invStyle, 4) && invStyle == style &&
@@ -348,12 +378,14 @@ static void EwTick(void) {
             whyLast = why;
         }
     }
-    const int press = on && tPress && !why && now - tEquip >= 400;
+    static const char* const kBlock[] = {"", "no player / style changing", "paused or a menu open", "slots 3 / 4 in use", "online / co-op", "mod arena trip"};
+    if (why) block = kBlock[why]; else if (now - tEquip < 400) block = "less than 0.4 s after the last change";
+    const int press = on && tPress && !why && now - tEquip >= 400 && swSlot < 0;
     const int actNow = press || (acting && !why && now - tChange >= (DWORD)g_ew_settle && now - tEquip >= 400);
     static DWORD tSnap;
     const int snapDue = menu && now - tSnap >= 300;
     if (!actNow && !snapDue && !g_ew_reqOn) return;  // the bag (2500 records) is read only when it is needed
-    if (!EwReadBag(inv)) { if (menu) EwSnapNotReady(0); tChange = now; return; }
+    if (!EwReadBag(inv)) { if (menu) EwSnapNotReady(0); tChange = now; block = "bag not readable"; return; }
     EwDiag();
     int edited = 0;
     if (g_ew_reqOn) {  // a menu edit: validated and stored on this thread (the bag view is current)
@@ -374,8 +406,13 @@ static void EwTick(void) {
     EwPlan pl = EwPlanTick(&st, on, g_ew_restore[style]);
     if (press && !pl.op) {
         tPress = 0; pl = EwPressNext(&st);
-        if (!pl.op) Log("EXTRA WEAPONS: R1 + right: no other weapon in the %s list (weapons 1..6, the one in the other slot is skipped)", kEwStyleKey[style]);
-    }
+        if (!pl.op) Log("EXTRA WEAPONS: R1 + right: no other weapon in the %s list", kEwStyleKey[style]);
+        if (pl.op == EW_OP_SWITCH) {  // already in the put-away slot: just the game's switch
+            const char* w = ""; const int ok = EwSwitchTo(pl.slot, &w);
+            Log("EXTRA WEAPONS: R1 + right: switch to slot %d (weapon %d, already there) %s%s", pl.slot + 1, pl.pos + 1, ok ? "queued with the game's own swap" : "not done: ", w);
+            tEquip = now; tChange = now; return;
+        }
+    } else if (press) block = "busy with a list change";
     if (pl.op == EW_OP_CAPTURE) {
         int bud = 4; EwNameEnsure(g_ew_ids[pl.idx], &bud);
         EwSetKey(style, pl.pos, pl.idx, pl.pos < 2 && g_ew_loaded[style][pl.slot] < 0 ? "the weapon in that game slot" : "changed in the game's equipment menu");
@@ -386,7 +423,7 @@ static void EwTick(void) {
     } else if (pl.op == EW_OP_EQUIP) {
         tEquip = now;
         const int r = EwEquip(ctx, inv, style, pl.slot, pl.slot == active, pl.idx, pl.pos, on ? "R1 + right" : "restore after OFF");
-        if (r > 0) { g_ew_loaded[style][pl.slot] = pl.pos; g_ew_fails = 0; }
+        if (r > 0) { g_ew_loaded[style][pl.slot] = pl.pos; g_ew_fails = 0; if (on) { swSlot = pl.slot; swPos = pl.pos; swTick = g_ticks; } }
         else if (r < 0) { if (pl.pos >= 0 && pl.pos < EW_MAXPOS) g_ew_skip[style][pl.pos] = 1; Log("EXTRA WEAPONS: %s weapon %d left out until it is picked again", kEwStyleKey[style], pl.pos + 1); }
         else if (++g_ew_fails >= 5) {
             InterlockedExchange(&g_ew_status, -1);

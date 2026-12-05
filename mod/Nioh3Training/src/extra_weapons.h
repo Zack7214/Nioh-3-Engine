@@ -3,8 +3,8 @@
 //
 // What the feature does: each style (Samurai = 0, Ninja = 1) keeps a ring of up to EW_MAXPOS weapons. The game itself still has only two
 // weapon slots per style and its own weapon switch, which this feature never touches or reacts to. Holding R1 / RB and pressing d-pad right
-// (a combo the game does not use; the pad is only read) puts the next ring weapon into the slot in your hands with the game's own equip
-// routine. No weapon is created or removed, no native array grows. Off by default; on only through the mod menu.
+// (a combo the game does not use; the pad is only read) puts the next ring weapon into the slot you are not holding (the game's own equip
+// routine) and then asks the game for its own weapon switch to that slot. No weapon is created or removed, no native array grows. Off by default; on only through the mod menu.
 // Ring position 0 / 1 = the weapons that were in the two game slots; positions 2.. = the extra weapons (picked in the mod menu, or by
 // changing the weapon in that slot with the game's own equipment menu while it is loaded there).
 //
@@ -115,16 +115,18 @@ static inline EwPlan EwCapture(const EwState* s) {
 static inline int EwComboPressed(uint16_t prev, uint16_t cur) {  // d-pad right goes down while R1 is held
     return (cur & EW_PAD_R1) && (cur & EW_PAD_RIGHT) && !(prev & EW_PAD_RIGHT);
 }
-// The combo: the weapon in your hands is replaced by the next ring weapon (the weapon in the other game slot is skipped).
+// The combo: the next ring weapon after the one in your hands goes into the slot you are NOT holding (EW_OP_EQUIP; EW_OP_SWITCH when it is
+// already there), then the game's own weapon switch request draws it (the same smooth swap as the game's button).
+enum { EW_OP_SWITCH = 4 };
 static inline EwPlan EwPressNext(const EwState* s) {
     EwPlan r = {EW_OP_NONE, -1, EW_NONE, -1};
     if (s->active != 0 && s->active != 1) return r;
     const int a = s->active, x = 1 - a;
     int k = EwFind(s->ring, s->nat[a]);
     if (k < 0 && s->loaded[a] <= -2 && -2 - s->loaded[a] < EW_MAXPOS) k = -2 - s->loaded[a];  // held weapon re-picked in the mod menu: go on from its position
-    const int t = EwNext(s->ring, k, s->nat[x]);
+    const int t = EwNext(s->ring, k, s->nat[a]);
     if (t < 0 || s->ring[t] == s->nat[a]) return r;
-    r.op = EW_OP_EQUIP; r.slot = a; r.idx = s->ring[t]; r.pos = t;
+    r.op = s->nat[x] == s->ring[t] ? EW_OP_SWITCH : EW_OP_EQUIP; r.slot = x; r.idx = s->ring[t]; r.pos = t;
     return r;
 }
 // Feature turned OFF: weapons 1 and 2 (ring positions 0 / 1) go straight back into the game's two slots (the put-away slot first, then
