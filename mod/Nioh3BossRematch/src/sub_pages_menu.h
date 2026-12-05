@@ -19,7 +19,7 @@ const SubPageDef kSubPages[kSubN] = {
     {uBossKi, "Boss damage and Ki", "Boss damage and Ki - Training / spawned Boss Matches",
      "Damage the boss deals, boss Ki drain, one hit Ki break, hold Ki break, Ki floor, Ki log, negative Ki meter and boss speed."},
     {uWeapons, "Extra weapon slots", "Extra weapon slots (saved, solo play)",
-     "Up to 6 weapons per style on your usual weapon switch (R1 + left / right): on / off and the weapon list for Samurai and Ninja."},
+     "Up to 6 weapons per style with R1 / RB + d-pad right (off by default): on / off and the weapon list for Samurai and Ninja."},
 };
 bool IsSubOpenItem(int item) { return item >= kItSubOpenBase && item < kItSubOpenBase + kSubN; }
 bool IsSubPage(int page) { for (const auto& s : kSubPages) if (s.page == page) return true; return false; }

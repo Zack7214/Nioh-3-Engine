@@ -56,8 +56,8 @@ bool EwChange(int item, int dir) {  // dir 0 = A
         const int cur = EwGet(0), v = dir > 0 ? 1 : dir < 0 ? 0 : !(cur > 0);
         const int now = EwSet(0, v);
         Log("Rematch: menu Extra weapon slots %s", now > 0 ? "ON" : "OFF");
-        if (now > 0) snprintf(g_msg, sizeof g_msg, "Extra weapon slots ON. Weapons 1 / 2 = your two game slots; pick weapons 3..6 below. Switch weapons as usual. Saved.");
-        else snprintf(g_msg, sizeof g_msg, "Extra weapon slots OFF. Weapons 1 and 2 come back into the game's slots (the one you hold changes at your next switch). Saved.");
+        if (now > 0) snprintf(g_msg, sizeof g_msg, "Extra weapon slots ON. Weapons 1 / 2 = your two game slots; pick weapons 3..6 below. R1 / RB + d-pad right: next weapon. Saved.");
+        else snprintf(g_msg, sizeof g_msg, "Extra weapon slots OFF. Weapons 1 and 2 go back into the game's two slots when you close the menu. Saved.");
         return true;
     }
     const int s = EwShownStyle();
@@ -82,7 +82,7 @@ bool EwChange(int item, int dir) {  // dir 0 = A
     char nm[EW_NAME + 8]; EwPickName(s, pick, pick == EW_NONE ? 0 : EwOwnId(s, pick), nm, sizeof nm);
     Log("Rematch: menu Extra weapon slots %s weapon %d = %s (bag %d) -> %d", EwStyleName(s), p + 1, nm, pick == EW_NONE ? -1 : (int)pick, q);
     if (q == 1) snprintf(g_msg, sizeof g_msg, "%s weapon %d: %s. Saved.%s", EwStyleName(s), p + 1, nm,
-                         p < 2 ? " (Weapons 1 / 2 are your game slots: the new one goes in when that slot is not in your hands.)" : "");
+                         p < 2 ? " (Weapons 1 / 2 are your game slots: the new one goes in at your next R1 + right, or when you turn this OFF.)" : "");
     else snprintf(g_msg, sizeof g_msg, "Busy, try again in a moment.");
     return true;
 }
@@ -125,9 +125,8 @@ bool EwRowText(int item, bool sel, const char* mk, char* buf, size_t n, uint32_t
 }
 const char* EwFooter(int item) {
     if (item == kItEwOn)
-        return "ON: R1 + left / right (your usual weapon switch) goes through up to 6 weapons per style instead of 2. After each switch the next weapon "
-               "of the list is put into the slot you are not holding, with the game's own equip; your save only ever has normal equipment in it. "
-               "Solo only (waits online). OFF: weapons 1 and 2 come back. Saved.";
+        return "ON: hold R1 / RB and press d-pad right: the weapon in your hands becomes the next one of your list (up to 6 per style), with the "
+               "game's own equip. The game's own weapon switch is not changed. Solo only (waits online). OFF (default): weapons 1 and 2 come back. Saved.";
     if (item == kItEwStyle) return "Which list the rows below show: Samurai or Ninja. Each style has its own weapons; a weapon must be usable in that style.";
     if (item >= kItEwPosBase && item < kItEwPosBase + EW_MAXPOS)
         return "Left / Right: pick one of your weapons (or empty), A: set. Weapons 1 / 2 start as the two in your game slots. Also: switch to a weapon "

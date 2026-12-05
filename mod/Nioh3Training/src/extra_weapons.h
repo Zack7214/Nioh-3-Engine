@@ -2,9 +2,9 @@
 // Pure logic behind extra_weapons_game.h (game thread) and the Boss Rematch menu page (extra_weapons_menu.h); tests/extra_weapons_test.c.
 //
 // What the feature does: each style (Samurai = 0, Ninja = 1) keeps a ring of up to EW_MAXPOS weapons. The game itself still has only two
-// weapon slots per style and its own weapon switch (a toggle between them). The ring rides on that toggle: whenever the switch has
-// settled, the weapon one step ahead in the ring is put into the slot that is NOT in your hands, with the game's own equip routine. The next
-// switch then draws it. Nothing is ever written to the slot you are holding, no weapon is created or removed, no native array grows.
+// weapon slots per style and its own weapon switch, which this feature never touches or reacts to. Holding R1 / RB and pressing d-pad right
+// (a combo the game does not use; the pad is only read) puts the next ring weapon into the slot in your hands with the game's own equip
+// routine. No weapon is created or removed, no native array grows. Off by default; on only through the mod menu.
 // Ring position 0 / 1 = the weapons that were in the two game slots; positions 2.. = the extra weapons (picked in the mod menu, or by
 // changing the weapon in that slot with the game's own equipment menu while it is loaded there).
 //
@@ -109,41 +109,45 @@ static inline EwPlan EwCapture(const EwState* s) {
     }
     return r;
 }
-// Feature ON: the slot not in your hands gets the ring weapon after the one you hold. Needs the held weapon in the ring.
-static inline EwPlan EwCycle(const EwState* s) {
+// R1 / RB + d-pad right while the feature is ON (a combo the game itself does not use; the pad is only read, never changed).
+#define EW_PAD_R1 0x0200     // XINPUT_GAMEPAD_RIGHT_SHOULDER
+#define EW_PAD_RIGHT 0x0008  // XINPUT_GAMEPAD_DPAD_RIGHT
+static inline int EwComboPressed(uint16_t prev, uint16_t cur) {  // d-pad right goes down while R1 is held
+    return (cur & EW_PAD_R1) && (cur & EW_PAD_RIGHT) && !(prev & EW_PAD_RIGHT);
+}
+// The combo: the weapon in your hands is replaced by the next ring weapon (the weapon in the other game slot is skipped).
+static inline EwPlan EwPressNext(const EwState* s) {
     EwPlan r = {EW_OP_NONE, -1, EW_NONE, -1};
-    const int a = s->active & 1, x = 1 - a;
+    if (s->active != 0 && s->active != 1) return r;
+    const int a = s->active, x = 1 - a;
     int k = EwFind(s->ring, s->nat[a]);
     if (k < 0 && s->loaded[a] <= -2 && -2 - s->loaded[a] < EW_MAXPOS) k = -2 - s->loaded[a];  // held weapon re-picked in the mod menu: go on from its position
-    if (k < 0 || EwCount(s->ring) < 2) return r;
-    const int t = EwNext(s->ring, k, s->nat[a]);
-    if (t < 0 || s->nat[x] == s->ring[t]) return r;
-    r.op = EW_OP_EQUIP; r.slot = x; r.idx = s->ring[t]; r.pos = t;
+    const int t = EwNext(s->ring, k, s->nat[x]);
+    if (t < 0 || s->ring[t] == s->nat[a]) return r;
+    r.op = EW_OP_EQUIP; r.slot = a; r.idx = s->ring[t]; r.pos = t;
     return r;
 }
-// Feature turned OFF: bring back the two game-slot weapons (ring positions 0 and 1), again only through the slot not in your hands.
-// If an extra weapon is in your hands, position 0 (or 1) goes in the other slot and the rest waits for your next switch.
+// Feature turned OFF: weapons 1 and 2 (ring positions 0 / 1) go straight back into the game's two slots (the put-away slot first, then
+// the one in your hands). Either order counts as restored.
+static inline int EwIsHome(uint32_t v, uint32_t r0, uint32_t r1) { return v != EW_NONE && (v == r0 || v == r1); }
 static inline EwPlan EwRestore(const EwState* s) {
     EwPlan r = {EW_OP_NONE, -1, EW_NONE, -1};
     const int a = s->active & 1, x = 1 - a;
     const uint32_t r0 = s->ring[0], r1 = s->ring[1];
     const int h0 = r0 != EW_NONE && (s->nat[0] == r0 || s->nat[1] == r0), h1 = r1 != EW_NONE && (s->nat[0] == r1 || s->nat[1] == r1);
     if ((r0 == EW_NONE || h0) && (r1 == EW_NONE || h1)) { r.op = EW_OP_RESTORED; return r; }
-    uint32_t want = EW_NONE; int pos = -1;
-    if (s->nat[a] == r0 && r1 != EW_NONE) { want = r1; pos = 1; }
-    else if (s->nat[a] == r1 && r0 != EW_NONE) { want = r0; pos = 0; }
-    else if (s->nat[x] != EW_NONE && (s->nat[x] == r0 || s->nat[x] == r1)) return r;  // an extra in hand, a home weapon ready: wait for the switch
-    else if (r0 != EW_NONE) { want = r0; pos = 0; }
-    else { want = r1; pos = 1; }
-    if (want == EW_NONE || s->nat[x] == want || s->nat[a] == want) return r;
-    r.op = EW_OP_EQUIP; r.slot = x; r.idx = want; r.pos = pos;
+    const int pos = r0 != EW_NONE && !h0 ? 0 : 1;
+    const int slot = !EwIsHome(s->nat[x], r0, r1) ? x : !EwIsHome(s->nat[a], r0, r1) ? a : -1;
+    if (slot < 0) return r;
+    r.op = EW_OP_EQUIP; r.slot = slot; r.idx = pos ? r1 : r0; r.pos = pos;
     return r;
 }
-// One settled tick. on = feature ON; restore = OFF with a pending restore. Capture first (never while restoring), then the equip.
+// One settled tick. on = feature ON (only captures game-menu changes: weapons change only on the combo, EwPressNext); restore = OFF with a
+// pending restore.
 static inline EwPlan EwPlanTick(const EwState* s, int on, int restore) {
     EwPlan r = {EW_OP_NONE, -1, EW_NONE, -1};
     if (s->active != 0 && s->active != 1) return r;
-    if (on) { r = EwCapture(s); if (r.op) return r; return EwCycle(s); }
+    if (on) return EwCapture(s);
     if (restore) return EwRestore(s);
     return r;
 }

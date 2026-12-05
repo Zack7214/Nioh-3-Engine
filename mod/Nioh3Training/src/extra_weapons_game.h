@@ -270,7 +270,7 @@ static void EwSnapNotReady(int status) {
 }
 
 // ---- the tick -----------------------------------------------------------------------------------------------------------------------
-static __attribute__((noinline)) int EwEquip(uint64_t ctx, uint64_t inv, int set, int slot, uint32_t idx, int pos, const char* why) {
+static __attribute__((noinline)) int EwEquip(uint64_t ctx, uint64_t inv, int set, int slot, int inHand, uint32_t idx, int pos, const char* why) {
     const uint32_t other = EwNat(inv, set, 1 - slot), before = EwNat(inv, set, slot);
     uint32_t mark = 0; uint16_t id = idx < g_ew_n ? g_ew_ids[idx] : 0;
     if (idx >= g_ew_n || idx == other || !EwIsWeapon(id, set) || !EwRd(EwRec(inv, idx) + 0xE8 + (uint64_t)set * 4, &mark, 4) || mark != 0x11) {
@@ -284,16 +284,28 @@ static __attribute__((noinline)) int EwEquip(uint64_t ctx, uint64_t inv, int set
         ok = EwNat(inv, set, slot) == idx && EwNat(inv, set, 1 - slot) == other;
     } __except (EXCEPTION_EXECUTE_HANDLER) { Log("EXTRA WEAPONS: equip fault %08lX", GetExceptionCode()); ok = 0; }
     int b2 = 8; EwNameEnsure(id, &b2);
-    Log("EXTRA WEAPONS: %s slot %d (not in hand): %s -> weapon %d %s (bag %u item %X) - %s%s", kEwStyleKey[set], slot + 1,
+    Log("EXTRA WEAPONS: %s slot %d (%s): %s -> weapon %d %s (bag %u item %X) - %s%s", kEwStyleKey[set], slot + 1, inHand ? "in your hands" : "put away",
         before == EW_NONE ? "empty" : before < g_ew_n ? EwLogName(g_ew_ids[before]) : "?", pos + 1, EwLogName(id), idx, id, why, ok ? "" : " - FAILED (slot did not change as expected)");
     return ok;
 }
+// Raw pad read (xinput1_4 directly, the same snapshot per pump tick as the Return gate): read only, nothing is masked, changed or injected.
+static int EwPadButtons(void) {
+    static SmXgsFn xgs; static int tried;
+    if (!xgs && !tried) { tried = 1; HMODULE x = LoadLibraryA("xinput1_4.dll"); if (!x) x = LoadLibraryA("xinput1_3.dll"); xgs = x ? (SmXgsFn)GetProcAddress(x, "XInputGetState") : 0; }
+    return xgs ? GatePadSnapButtons(xgs) : 0;
+}
 static void EwTick(void) {
-    static DWORD last, tChange, tEquip; static uint64_t sig; static int wasOn = -1;
+    static DWORD last, tChange, tEquip, tPress; static uint64_t sig; static int wasOn = -1; static uint16_t padPrev;
     const DWORD now = GetTickCount();
+    const int on = g_ew_on != 0;
+    if (on) {  // R1 / RB + d-pad right, every pump tick (a quick tap is shorter than the 50 ms tick below)
+        const uint16_t pb = (uint16_t)EwPadButtons();
+        if (EwComboPressed(padPrev, pb)) tPress = now | 1;
+        padPrev = pb;
+    } else { padPrev = 0; tPress = 0; }
+    if (tPress && now - tPress > 600) { Log("EXTRA WEAPONS: R1 + right ignored (not now: menu open, paused, loading, style change, slots 3 / 4, online or arena trip)"); tPress = 0; }
     if (now - last < 50) return;
     last = now;
-    const int on = g_ew_on != 0;
     if (wasOn < 0) wasOn = on;
     if (wasOn && !on) {  // turned OFF: bring the two game-slot weapons back (through the put-away slot only)
         for (int s = 0; s < 2; ++s) if (!EwKeyEmpty(&g_ew_key[s][2]) || !EwKeyEmpty(&g_ew_key[s][3]) || !EwKeyEmpty(&g_ew_key[s][4]) || !EwKeyEmpty(&g_ew_key[s][5])) { g_ew_restore[s] = 1; EwSaveRestore(s); }
@@ -329,14 +341,15 @@ static void EwTick(void) {
         const uint64_t sg = ((uint64_t)(style & 3) << 62) ^ ((uint64_t)(active & 3) << 60) ^ ((uint64_t)n0 << 30) ^ n1 ^ ((uint64_t)(paused != 0) << 59) ^ ((uint64_t)(alt & 2) << 57);
         if (sg != sig) { sig = sg; tChange = now; }
         static int whyLast = -1;
-        if (!pcOk) why = 1; else if (paused) why = 2; else if (alt & 2) why = 3; else if (EwOnline()) why = 4; else if (Nioh3Training_KeepGear()) why = 5;
+        if (!pcOk) why = 1; else if (paused || GateMenuOpen()) why = 2; else if (alt & 2) why = 3; else if (EwOnline()) why = 4; else if (Nioh3Training_KeepGear()) why = 5;
         if (why != whyLast) {
-            static const char* const kWhy[] = {"active", "no player / style changing", "game paused or in a menu", "the game uses weapon slots 3 / 4 now", "online / co-op", "mod arena trip (KeepGear)"};
+            static const char* const kWhy[] = {"active", "no player / style changing", "game paused or a menu open", "the game uses weapon slots 3 / 4 now", "online / co-op", "mod arena trip (KeepGear)"};
             if (whyLast >= 0) Log("EXTRA WEAPONS: %s%s", why ? "waiting: " : "", kWhy[why]);
             whyLast = why;
         }
     }
-    const int actNow = acting && !why && now - tChange >= (DWORD)g_ew_settle && now - tEquip >= 400;
+    const int press = on && tPress && !why && now - tEquip >= 400;
+    const int actNow = press || (acting && !why && now - tChange >= (DWORD)g_ew_settle && now - tEquip >= 400);
     static DWORD tSnap;
     const int snapDue = menu && now - tSnap >= 300;
     if (!actNow && !snapDue && !g_ew_reqOn) return;  // the bag (2500 records) is read only when it is needed
@@ -358,7 +371,11 @@ static void EwTick(void) {
     st.nat[0] = n0; st.nat[1] = n1; st.active = active; st.loaded[0] = g_ew_loaded[style][0]; st.loaded[1] = g_ew_loaded[style][1];
     EwSync(&st);
     g_ew_loaded[style][0] = st.loaded[0]; g_ew_loaded[style][1] = st.loaded[1];
-    const EwPlan pl = EwPlanTick(&st, on, g_ew_restore[style]);
+    EwPlan pl = EwPlanTick(&st, on, g_ew_restore[style]);
+    if (press && !pl.op) {
+        tPress = 0; pl = EwPressNext(&st);
+        if (!pl.op) Log("EXTRA WEAPONS: R1 + right: no other weapon in the %s list (weapons 1..6, the one in the other slot is skipped)", kEwStyleKey[style]);
+    }
     if (pl.op == EW_OP_CAPTURE) {
         int bud = 4; EwNameEnsure(g_ew_ids[pl.idx], &bud);
         EwSetKey(style, pl.pos, pl.idx, pl.pos < 2 && g_ew_loaded[style][pl.slot] < 0 ? "the weapon in that game slot" : "changed in the game's equipment menu");
@@ -368,7 +385,7 @@ static void EwTick(void) {
         Log("EXTRA WEAPONS: %s weapons 1 and 2 are back in the game's two slots", kEwStyleKey[style]);
     } else if (pl.op == EW_OP_EQUIP) {
         tEquip = now;
-        const int r = EwEquip(ctx, inv, style, pl.slot, pl.idx, pl.pos, on ? "next in the ring" : "restore after OFF");
+        const int r = EwEquip(ctx, inv, style, pl.slot, pl.slot == active, pl.idx, pl.pos, on ? "R1 + right" : "restore after OFF");
         if (r > 0) { g_ew_loaded[style][pl.slot] = pl.pos; g_ew_fails = 0; }
         else if (r < 0) { if (pl.pos >= 0 && pl.pos < EW_MAXPOS) g_ew_skip[style][pl.pos] = 1; Log("EXTRA WEAPONS: %s weapon %d left out until it is picked again", kEwStyleKey[style], pl.pos + 1); }
         else if (++g_ew_fails >= 5) {
@@ -448,5 +465,5 @@ static void EwCmd(int mode, long long arg) {
     if (mode != 2) return;
     if (!pc || (style != 0 && style != 1) || invStyle != style || (alt & 2) || EwOnline()) { Log("CMD ew 2: not now (no player, style changing, slots 3/4 in use or online)"); return; }
     const int active = by[style] ? 0 : 1;
-    EwEquip(ctx, inv, style, 1 - active, (uint32_t)arg, -1, "manual 'ew 2' command");
+    EwEquip(ctx, inv, style, 1 - active, 0, (uint32_t)arg, -1, "manual 'ew 2' command");
 }
