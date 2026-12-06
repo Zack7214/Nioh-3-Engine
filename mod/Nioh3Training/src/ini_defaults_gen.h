@@ -202,6 +202,7 @@ static const IniDefHist kIniDefH195[] = {{10800, 0}, {10882, L"100"}};
 static const IniDefHist kIniDefH196[] = {{10800, 0}, {10882, L"300"}};
 static const IniDefHist kIniDefH197[] = {{10800, 0}, {10882, L"0xCCF6, 0xA6E1"}};
 static const IniDefHist kIniDefH198[] = {{10800, 0}, {10882, L"500"}};
+static const IniDefHist kIniDefH199[] = {{10800, 0}, {10883, L"57"}};
 static const IniDefKey kIniDefaults[] = {
     {L"ArenaSwap", L"EntryLoadScreen", L"1", kIniDefH0, 2},
     {L"Summon", L"TokoyamiLog", L"1", kIniDefH1, 2},
@@ -228,6 +229,7 @@ static const IniDefKey kIniDefaults[] = {
     {L"Practice", L"BossKeyThirdHp", L"54", kIniDefH22, 2},
     {L"Practice", L"BossKeyDarkNow", L"55", kIniDefH23, 2},
     {L"Practice", L"BossKeyDarkKeep", L"56", kIniDefH24, 2},
+    {L"Practice", L"PlayerKeyCantDie", L"57", kIniDefH199, 2},
     {L"Practice", L"FrameMeterX", L"-1", kIniDefH25, 2},
     {L"Practice", L"FrameMeterScale", L"100", kIniDefH26, 2},
     {L"StyleMeter", L"StyleMeter", L"0", kIniDefH27, 2},
