@@ -140,20 +140,102 @@ static uint64_t EwInv(uint64_t* ctxOut) {
     if (ctxOut) *ctxOut = ctx;
     return inv;
 }
+static int EwPadButtons(void);
 static uint64_t EwActor(void) {
     uint64_t t = 0, pl = 0;
     if (!Rd64(g_ew_gPlayer, &t) || !t || !Rd64(t + g_ew_plOff, &pl) || pl < 0x10000ull) return 0;
     return pl;
 }
-// The game's own weapon switch to `slot` (what its swap button does once pressed): 1 = queued, 0 = the game said not now / no change.
-static __attribute__((noinline)) int EwSwitchTo(int slot, const char** why) {
-    const uint64_t pl = EwActor(); uint64_t t = 0, ctrl = 0, back = 0;
+// One press of R1 / RB + d-pad right = the game's own weapon-swap command (user-approved 2026-12-05: "send the swap command as long as you
+// don't mess with the original input"). RB + LT reaches the game as command 4 in the input object's "pressed" bits: obj = [ctrl+0x18] or
+// else [ctrl+0x10], bit 4 of [obj+0x4A8] (vtable +0xB0 -> 1350B4, mode 1 -> test [obj+0x4A8]). 2F93B0 is the game's per-frame controller
+// update that turns command 4 into the swap (CanSwitch, 846FBC, [ctrl+0x911], swap move). The hook adds bit 4 for the player's controller
+// only, only for that call, and clears it again afterwards when it was not already set by the real pad; it stops at the first frame the
+// game accepts the swap (ctrl+0xA40 pending / weapon flipped) or after 200 ms. RB + LT and every other input are untouched.
+static void (*g_ew_updOrig)(uint64_t);
+static volatile LONG g_ew_hook;                 // 0 not tried, 1 hooked, -1 failed
+static volatile LONG g_ew_cmdOn, g_ew_cmdUntil, g_ew_cmdByte, g_ew_cmdSent, g_ew_cmdTook;
+static volatile uint64_t g_ew_cmdPl;
+static const uint8_t kEwUpdPro[18] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00};
+static int EwInHandByte(uint64_t pl, uint8_t* b) {
+    uint64_t pc = 0; int32_t st = -1;
+    return Rd64(pl + 0x3A0, &pc) && pc > 0x10000ull && EwRd(pc + 0x2470, &st, 4) && (st == 0 || st == 1) && EwRd(pc + (uint64_t)st * 0xF70 + 0x14F8, b, 1);
+}
+static __attribute__((noinline)) void EwUpdDetour(uint64_t ctrl) {
+    volatile uint64_t* bits = 0; int added = 0;
+    if (g_ew_cmdOn) {
+        __try {
+            const uint64_t pl = *(volatile uint64_t*)(ctrl + 0xE0);
+            if (pl && pl == g_ew_cmdPl) {
+                uint8_t b = 0;
+                if ((LONG)(GetTickCount() - (DWORD)g_ew_cmdUntil) >= 0 || !EwInHandByte(pl, &b) || b != (uint8_t)g_ew_cmdByte) InterlockedExchange(&g_ew_cmdOn, 0);
+                else {
+                    uint64_t o = *(volatile uint64_t*)(ctrl + 0x18); if (!o) o = *(volatile uint64_t*)(ctrl + 0x10);
+                    if (o > 0x10000ull) { bits = (volatile uint64_t*)(o + 0x4A8); if (!(*bits & 0x10)) { *bits |= 0x10; added = 1; } InterlockedIncrement(&g_ew_cmdSent); }
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { InterlockedExchange(&g_ew_cmdOn, 0); bits = 0; }
+    }
+    g_ew_updOrig(ctrl);
+    if (bits) {
+        __try {
+            if (added) *bits &= ~0x10ull;
+            if (*(volatile uint8_t*)(ctrl + 0xA40)) { InterlockedExchange(&g_ew_cmdTook, 1); InterlockedExchange(&g_ew_cmdOn, 0); }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { InterlockedExchange(&g_ew_cmdOn, 0); }
+    }
+}
+static int EwHookUpd(void) {
+    if (g_ew_hook) return g_ew_hook == 1;
+    g_ew_hook = -1;
+    uint8_t* site = Grva(0x2F93B0) ? (uint8_t*)(B + Grva(0x2F93B0)) : 0;
+    const uintptr_t chk = Grva(0x1350B4) ? B + Grva(0x1350B4) : 0;
+    if (!site || !EwBytes((uintptr_t)site, "48 89 5C 24 08 48 89 74 24 10 57 48 81 EC 80 00 00 00 48 8B D9 33 FF 48 8B 89 E0 00 00 00") ||
+        !EwBytes((uintptr_t)site + 0x40, "BE 01 00 00 00") || !EwBytes((uintptr_t)site + 0xAC, "BA 04 00 00 00 FF 90 B0 00 00 00 84 C0 74 55 48 8B CB E8") ||
+        !chk || !EwBytes(chk + (0x135366 - 0x1350B4), "48 85 9C C7 A8 04 00 00") || !EwBytes(chk + (0x135373 - 0x1350B4), "48 85 9C CF 48 05 00 00")) {
+        Log("EXTRA WEAPONS: controller update 2F93B0 / command check bytes differ - R1 + right can't send the swap command (nothing hooked)"); return 0;
+    }
+    uint8_t* tr = (uint8_t*)VirtualAlloc(0, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!tr) return 0;
+    memcpy(tr, kEwUpdPro, 18); tr[18] = 0xFF; tr[19] = 0x25; memset(tr + 20, 0, 4); const uint64_t back = (uint64_t)site + 18; memcpy(tr + 24, &back, 8);
+    FlushInstructionCache(GetCurrentProcess(), tr, 64);
+    DWORD old; if (!VirtualProtect(site, 18, PAGE_EXECUTE_READWRITE, &old)) { VirtualFree(tr, 0, MEM_RELEASE); return 0; }
+    g_ew_updOrig = (void (*)(uint64_t))tr; MemoryBarrier();
+    uint8_t patch[18]; BtEntryPatch(patch, (uint64_t)EwUpdDetour); memset(patch + 12, 0x90, 6);
+    memcpy(site, patch, 18); VirtualProtect(site, 18, old, &old); FlushInstructionCache(GetCurrentProcess(), site, 18);
+    Log("EXTRA WEAPONS: hooked the game's controller update 2F93B0 (R1 + right sends the game's swap command 4; nothing else changes)");
+    g_ew_hook = 1; return 1;
+}
+// Arms one press: the game gets its swap command until it takes it (at most 200 ms). 1 = armed.
+static __attribute__((noinline)) int EwSwitchCmd(const char** why) {
+    const uint64_t pl = EwActor(); uint64_t t = 0, ctrl = 0, back = 0; uint8_t b = 0;
     if (!pl || !Rd64(pl + 0x3B0, &t) || t < 0x10000ull || !Rd64(t + 8, &ctrl) || ctrl < 0x10000ull || !Rd64(ctrl + 0xE0, &back) || back != pl) { *why = "player controller not found"; return 0; }
-    __try {
-        if (!((char (*)(uint64_t))g_ew_fnSwCan)(ctrl)) { *why = "the game blocks weapon switches right now"; return 0; }
-        if (!((char (*)(uint64_t, int, float, char))g_ew_fnSwReq)(ctrl, slot, 1.0f, 0)) { *why = "that slot is already in your hands"; return 0; }
-    } __except (EXCEPTION_EXECUTE_HANDLER) { *why = "fault"; return 0; }
+    if (!EwHookUpd()) { *why = "the game's controller update could not be hooked"; return 0; }
+    if (!EwInHandByte(pl, &b)) { *why = "weapon in hand not readable"; return 0; }
+    g_ew_cmdPl = pl; g_ew_cmdByte = b; g_ew_cmdSent = 0; g_ew_cmdTook = 0; g_ew_cmdUntil = (LONG)(GetTickCount() + 200); MemoryBarrier(); InterlockedExchange(&g_ew_cmdOn, 1);
     *why = ""; return 1;
+}
+// PROBE 2026-12-05 (read only, temporary): the switch request fields of the player controller, logged on every change while ON.
+static void EwSwProbe(const char* tag) {
+    static uint8_t last[0x20]; static uint64_t lastIn, lastF; static int n;
+    const uint64_t pl = EwActor(); uint64_t t = 0, ctrl = 0, inp = 0, in48 = 0, f1060 = 0;
+    if (!pl || !Rd64(pl + 0x3B0, &t) || t < 0x10000ull || !Rd64(t + 8, &ctrl) || ctrl < 0x10000ull) return;
+    uint8_t cur[0x20]; if (!EwRd(ctrl + 0xA40, cur, sizeof cur)) return;
+    { static int once; if (!once) { once = 1;  // read only: where the game's command check ([obj]+0xB0) and action setter live
+        for (int k = 0; k < 2; ++k) { uint64_t o = 0, vt = 0, f0 = 0, fB0 = 0, fF8 = 0; const int off = k ? 0x18 : 0x10;
+            if (Rd64(ctrl + off, &o) && o > 0x10000ull && Rd64(o, &vt) && vt > 0x10000ull) { Rd64(vt, &f0); Rd64(vt + 0xB0, &fB0); Rd64(vt + 0xF8, &fF8); }
+            Log("EW PROBE vt: [ctrl+0x%X]=%p vtable +%llX | +0 %llX | +B0 %llX | +F8 %llX", off, (void*)o, (unsigned long long)(vt ? vt - B : 0),
+                (unsigned long long)(f0 ? f0 - B : 0), (unsigned long long)(fB0 ? fB0 - B : 0), (unsigned long long)(fF8 ? fF8 - B : 0)); }
+        uint64_t vt = 0, f = 0; if (Rd64(ctrl, &vt) && vt > 0x10000ull) { Rd64(vt + 0xF8, &f); Log("EW PROBE vt: ctrl vtable +%llX, +F8 %llX", (unsigned long long)(vt - B), (unsigned long long)(f ? f - B : 0)); } } }
+    if (Rd64(ctrl + 0x260, &inp) && inp > 0x10000ull) EwRd(inp + 0x48, &in48, 8);
+    EwRd(ctrl + 0x1060, &f1060, 8);
+    { uint64_t o = 0; if (!Rd64(ctrl + 0x18, &o) || !o) Rd64(ctrl + 0x10, &o); if (o > 0x10000ull) EwRd(o + 0x4A8, &in48, 8); }  // command "pressed" bits (bit 4 = swap)
+    if (!tag && !memcmp(cur, last, sizeof cur) && in48 == lastIn && f1060 == lastF) return;
+    memcpy(last, cur, sizeof cur); lastIn = in48; lastF = f1060;
+    if (n++ > 3000) return;
+    uint32_t a44, a48; float a4c; memcpy(&a44, cur + 4, 4); memcpy(&a48, cur + 8, 4); memcpy(&a4c, cur + 12, 4);
+    Log("EW PROBE%s%s: pend %u slot %u style %u f %.2f flag %u | +A54.. %02X%02X%02X%02X %02X%02X%02X%02X | cmd %016llX | +1060 %016llX | pad %04X",
+        tag ? " " : "", tag ? tag : "", cur[0], a44, a48, a4c, cur[0x10], cur[0x14], cur[0x15], cur[0x16], cur[0x17], cur[0x18], cur[0x19], cur[0x1A], cur[0x1B],
+        (unsigned long long)in48, (unsigned long long)f1060, (unsigned)EwPadButtons());
 }
 static uint64_t EwPc(void) {
     uint64_t t = 0, pl = 0, pc = 0;
@@ -328,11 +410,16 @@ static void EwTick(void) {
         if (EwComboPressed(padPrev, pb)) tPress = now | 1;
         padPrev = pb;
     } else { padPrev = 0; tPress = 0; }
+    if (on && g_ew_status == 0) EwSwProbe(0);
     if (swSlot >= 0 && g_ticks != swTick) {  // the frame after our equip: the game's own switch to that slot
-        const char* w = ""; const int ok = on && EwSwitchTo(swSlot, &w);
-        Log("EXTRA WEAPONS: R1 + right: switch to slot %d (weapon %d) %s%s", swSlot + 1, swPos + 1, ok ? "queued with the game's own swap" : "not done: ", ok ? "" : on ? w : "turned OFF");
+        const char* w = ""; const int ok = on && EwSwitchCmd(&w); EwSwProbe("switch command armed");
+        Log("EXTRA WEAPONS: R1 + right: weapon %d is in slot %d - %s%s", swPos + 1, swSlot + 1, ok ? "game's weapon-switch command sent" : "no switch: ", ok ? "" : on ? w : "turned OFF");
         swSlot = -1;
     }
+    { static LONG wasCmd; const LONG c = g_ew_cmdOn;  // one line per press: did the game swap?
+        if (wasCmd && !c) { uint8_t b = 0; const int moved = EwInHandByte(g_ew_cmdPl, &b) && b != (uint8_t)g_ew_cmdByte;
+            Log("EXTRA WEAPONS: R1 + right: %s (swap command given on %ld frame(s), accepted %d)", moved || g_ew_cmdTook ? "the game took the swap" : "the game did not swap now (same as RB + LT at that moment)", (long)g_ew_cmdSent, (int)g_ew_cmdTook); }
+        wasCmd = c; }
     if (tPress && now - tPress > 600) { Log("EXTRA WEAPONS: R1 + right ignored (%s)", block[0] ? block : "?"); tPress = 0; }
     if (now - last < 50) return;
     last = now;
@@ -380,7 +467,7 @@ static void EwTick(void) {
     }
     static const char* const kBlock[] = {"", "no player / style changing", "paused or a menu open", "slots 3 / 4 in use", "online / co-op", "mod arena trip"};
     if (why) block = kBlock[why]; else if (now - tEquip < 400) block = "less than 0.4 s after the last change";
-    const int press = on && tPress && !why && now - tEquip >= 400 && swSlot < 0;
+    const int press = on && tPress && !why && now - tEquip >= 400 && swSlot < 0 && !g_ew_cmdOn;
     const int actNow = press || (acting && !why && now - tChange >= (DWORD)g_ew_settle && now - tEquip >= 400);
     static DWORD tSnap;
     const int snapDue = menu && now - tSnap >= 300;
@@ -408,8 +495,8 @@ static void EwTick(void) {
         tPress = 0; pl = EwPressNext(&st);
         if (!pl.op) Log("EXTRA WEAPONS: R1 + right: no other weapon in the %s list", kEwStyleKey[style]);
         if (pl.op == EW_OP_SWITCH) {  // already in the put-away slot: just the game's switch
-            const char* w = ""; const int ok = EwSwitchTo(pl.slot, &w);
-            Log("EXTRA WEAPONS: R1 + right: switch to slot %d (weapon %d, already there) %s%s", pl.slot + 1, pl.pos + 1, ok ? "queued with the game's own swap" : "not done: ", w);
+            const char* w = ""; const int ok = EwSwitchCmd(&w); EwSwProbe("switch command armed");
+            Log("EXTRA WEAPONS: R1 + right: weapon %d already in slot %d - %s%s", pl.pos + 1, pl.slot + 1, ok ? "game's weapon-switch command sent" : "no switch: ", w);
             tEquip = now; tChange = now; return;
         }
     } else if (press) block = "busy with a list change";
