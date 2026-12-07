@@ -1527,6 +1527,15 @@
    ]
   },
   {
+   "rva": "0x8458EC",
+   "kind": "code",
+   "pattern": "48 8B 81 E8 00 00 00 48 85 C0 74 16 48 8B 40 20 48 85 C0 74 0D 8B 80 10 01 00 00 48 0F BA E0 0D 72 03 B0 01 C3",
+   "offset": 0,
+   "used_in": [
+    "extra_weapons_game.h"
+   ]
+  },
+  {
    "rva": "0x866490",
    "kind": "code",
    "pattern": "48 83 EC 28 8B 81 A8 00 00 00 45 32 C9 48 0F BA E0 14 73 0C",
