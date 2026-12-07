@@ -313,8 +313,16 @@ static uint64_t EwPlayerCtrl(void) {  // [[actor+0x3B0]+8], whose +0xE0 is the a
     return Rd64(ctrl + 0xE0, &back) && back == pl ? ctrl : 0;
 }
 static int EwHitAct(uint32_t a) { return (a >= 1470 && a <= 1480) || (a >= 4000 && a < 4200) || (a >= 10000 && a < 10200) || a == 6328; }  // hit reactions, downs, grabs
+// The swap move alone does not swap (test 2026-12-06: 1104 played 1.2 s, weapon unchanged): RB + LT also posts the game's swap request
+// 846FBC(ctrl, target slot, 1.0f, 0) -> [ctrl+0xA40] = 1, [+0xA44] = slot; the game carries it out at a swap move's start (8457D0) or at
+// its swap frame (2F956C, frame flag bit 20 -> 845970). The mod posts that same request (it refuses by itself once the slot is in hand).
+static int EwSwapRequest(uint64_t ctrl, int slot) {
+    if (!EwBytes(B + Grva(0x846FBC), "83 FA 03 77 4C 48 8B 81 E0 00 00 00 4C 8B 90 A0 03 00 00")) return -1;
+    int r = 0; __try { r = ((uint8_t (*)(uint64_t, int, float, uint8_t))(B + Grva(0x846FBC)))(ctrl, slot, 1.0f, 0) != 0; } __except (EXCEPTION_EXECUTE_HANDLER) { r = -1; }
+    return r;
+}
 // start the game's swap move; 0 = started, else why not (text)
-static const char* EwStartSwap(int style, uint64_t* ctrlOut, uint32_t* curOut, uint32_t* idOut) {
+static const char* EwStartSwap(int style, int slot, uint64_t* ctrlOut, uint32_t* curOut, uint32_t* idOut) {
     // Boss Rematch hooks the first 10 bytes (ScProbe_MotionReq) and Training calls it through that hook too: check the bytes after it.
     if (!EwBytes(B + Grva(0x66C4A8) + 15, "48 8B 01 41 8B D8 0F 29 74 24 30 8B FA")) return "game code differs (move start 66C4A8)";
     if (!EwBytes(B + Grva(0x8458EC), "48 8B 81 E8 00 00 00 48 85 C0 74 16")) return "game code differs (swap check 8458EC)";
@@ -330,6 +338,7 @@ static const char* EwStartSwap(int style, uint64_t* ctrlOut, uint32_t* curOut, u
     if (!can) return "the game's swap check says no right now";
     const uint32_t id = kEwSwapAct[style & 1][g_ew_swCand[style & 1] & 1];
     *idOut = id;
+    if (EwSwapRequest(ctrl, slot) < 0) return "game code differs (swap request 846FBC)";
     __try { DrForceNative(ctrl, id); } __except (EXCEPTION_EXECUTE_HANDLER) { return "move start faulted"; }
     return 0;
 }
@@ -339,7 +348,7 @@ static const char* EwStartSwap(int style, uint64_t* ctrlOut, uint32_t* curOut, u
 #define EW_FOLLOW_GAP 150 // and at least this long after our previous equip
 static void EwTick(void) {
     static DWORD last, tChange, tEquip; static uint64_t sig; static int wasOn = -1;
-    static DWORD tPress, tSw; static int swPend, swActive, swStyle; static uint16_t padPrev; static uint32_t swFrom, swId; static uint64_t swCtrl;
+    static DWORD tPress, tSw; static int swPend, swActive, swStyle, swSlot, swReq; static uint16_t padPrev; static uint32_t swFrom, swId; static uint64_t swCtrl;
     const DWORD now = GetTickCount();
     const int on = g_ew_on != 0, direct = on && g_ew_ctrl == 1;
     if (direct && g_ew_status == 0) {  // R1 / RB + d-pad up, read every pump tick (a quick tap is shorter than the 50 ms tick below); read only
@@ -348,6 +357,11 @@ static void EwTick(void) {
         if (combo && !was) tPress = now | 1;
         padPrev = pb;
     } else { padPrev = 0; tPress = 0; }
+    if (swPend == 2 && now - tSw < 1500 && swCtrl && EwPlayerCtrl() == swCtrl) {  // every frame while our swap move plays: keep the request posted
+        uint8_t pend = 1; uint32_t cur = 0;
+        if (EwRd(swCtrl + 0xA40, &pend, 1) && !pend) { __try { cur = IhReadAction(swCtrl); } __except (EXCEPTION_EXECUTE_HANDLER) { cur = 0; }
+            if (cur == swId && EwSwapRequest(swCtrl, swSlot) > 0) ++swReq; }
+    }
     if (now - last < 50) return;
     last = now;
     if (wasOn < 0) wasOn = on;
@@ -396,8 +410,8 @@ static void EwTick(void) {
     if (swPend == 2 && ((pcOk && (active != swActive || style != swStyle)) || now - tSw >= 1500)) {  // result of our swap-move start
         const int took = pcOk && style == swStyle && active != swActive;
         uint64_t ad = 0, fl = 0; if (swCtrl && Rd64(swCtrl + 0x260, &ad) && ad) Rd64(ad + 0x48, &fl);
-        Log("EXTRA WEAPONS: R1 + up: %s (swap move %u from move %u, %u ms; current move flags %llX)", took ? "SWAPPED" : "the game did not swap",
-            swId, swFrom, (unsigned)(now - tSw), (unsigned long long)fl);
+        Log("EXTRA WEAPONS: R1 + up: %s (swap move %u from move %u, %u ms; request posted again %d time(s); current move flags %llX)", took ? "SWAPPED" : "the game did not swap",
+            swId, swFrom, (unsigned)(now - tSw), swReq, (unsigned long long)fl);
         if (!took && swStyle >= 0) { g_ew_swCand[swStyle] ^= 1; Log("EXTRA WEAPONS: R1 + up: next press tries %s swap move %u", kEwStyleKey[swStyle], kEwSwapAct[swStyle][g_ew_swCand[swStyle]]); }
         swPend = 0; tChange = now;
     }
@@ -438,12 +452,12 @@ static void EwTick(void) {
             return;
         }
         uint64_t c = 0; uint32_t cur = 0, id = 0;
-        const char* no = EwStartSwap(style, &c, &cur, &id);
+        const char* no = EwStartSwap(style, dp.slot, &c, &cur, &id);
         if (no) { Log("EXTRA WEAPONS: R1 + up: no swap - %s (move %u)", no, cur); swPend = 0; tChange = now; return; }
         uint64_t ad = 0, fl = 0; if (c && Rd64(c + 0x260, &ad) && ad) Rd64(ad + 0x48, &fl);
         Log("EXTRA WEAPONS: R1 + up: %s swap move %u started from move %u (started move flags %llX, swap flag %d)", kEwStyleKey[style], id, cur,
             (unsigned long long)fl, (int)((fl >> 9) & 1));
-        swPend = 2; tSw = now; swCtrl = c; swFrom = cur; swId = id; swStyle = style; swActive = active;
+        swPend = 2; tSw = now; swCtrl = c; swFrom = cur; swId = id; swStyle = style; swActive = active; swSlot = dp.slot; swReq = 0;
         return;
     }
     EwPlan pl = EwPlanTickMode(&st, on, g_ew_restore[style], direct);
