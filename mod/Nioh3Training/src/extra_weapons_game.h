@@ -300,7 +300,7 @@ static __attribute__((noinline)) int EwEquip(uint64_t ctx, uint64_t inv, int set
 // boss moves). The start of a swap move runs the game's swap code itself (8457D0: swap flag bit 9 -> 846FBC request -> 845970 at the swap
 // frame), so weapon 3 comes into your hands with the game's animation. Swap moves seen in the log: Samurai 1104 (1102 a variant), Ninja
 // 1570 (short) - a press that did not swap moves on to the next candidate and says so in the log.
-static const uint32_t kEwSwapAct[2][2] = {{1104, 1102}, {1570, 1104}};
+static const uint32_t kEwSwapAct[2][2] = {{1104, 1102}, {25001, 1570}};  // Ninja: 25001 = the RB-held stance the RB + d-pad down swap runs in (human 2026-12-06: 1570 is the guard swap and crouches)
 static int g_ew_swCand[2];
 static int EwPadButtons(void) {
     static SmXgsFn xgs; static int tried;
