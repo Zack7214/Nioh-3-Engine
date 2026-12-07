@@ -321,6 +321,25 @@ static int EwSwapRequest(uint64_t ctrl, int slot) {
     int r = 0; __try { r = ((uint8_t (*)(uint64_t, int, float, uint8_t))(B + Grva(0x846FBC)))(ctrl, slot, 1.0f, 0) != 0; } __except (EXCEPTION_EXECUTE_HANDLER) { r = -1; }
     return r;
 }
+// Test 3 (2026-12-06): the request posted every frame was cleared every frame without a swap (60-80 re-posts per press). So the mod
+// now does what the game does when a swap move STARTS with a request pending (the tail of 8457D0): bit 27 of [ctrl+0xA8], the swap
+// routine 845970(ctrl, 0) (it flips the weapon in hand to [ctrl+0xA44]), then 74C1DC(ctrl, 0) and, if that says so, 4F3B20(ctrl, 0).
+// Run once, on the first frame our swap move is the current move. 1 = weapon in hand changed, 0 = not, -1 = game code differs / fault.
+static int EwSwapNow(uint64_t ctrl, int slot) {
+    if (!EwBytes(B + Grva(0x845970), "48 8B C4 48 89 58 08 48 89 70 10 48 89 78 18 55 41 54 41 55 41 56 41 57 48 8D 68 98 48 81 EC 40 01 00 00 45 33 ED") ||
+        !EwBytes(B + Grva(0x74C1DC), "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 4C 8B 81 E0") ||
+        !EwBytes(B + Grva(0x4F3B20), "48 8B C4 48 89 58 08 48 89 68 10 48 89 70 18 48 89 78 20 41 54 41 56 41 57 48 83 EC 20 48 8B 81 E0 00 00 00"))
+        return -1;
+    if (EwSwapRequest(ctrl, slot) <= 0) return 0;
+    const uint64_t pc = EwPc(); int32_t st = -1; uint8_t b0 = 0, b1 = 0;
+    const int rd = pc && EwRd(pc + 0x2470, &st, 4) && (st == 0 || st == 1) && EwRd(pc + (uint64_t)st * 0xF70 + 0x14F8, &b0, 1);
+    __try {
+        *(volatile uint64_t*)(ctrl + 0xA8) |= 1ull << 27;
+        ((void (*)(uint64_t, uint8_t))(B + Grva(0x845970)))(ctrl, 0);
+        if (((uint8_t (*)(uint64_t, uint8_t))(B + Grva(0x74C1DC)))(ctrl, 0)) ((void (*)(uint64_t, uint8_t))(B + Grva(0x4F3B20)))(ctrl, 0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    return rd && EwRd(pc + (uint64_t)st * 0xF70 + 0x14F8, &b1, 1) && b1 != b0;
+}
 // start the game's swap move; 0 = started, else why not (text)
 static const char* EwStartSwap(int style, int slot, uint64_t* ctrlOut, uint32_t* curOut, uint32_t* idOut) {
     // Boss Rematch hooks the first 10 bytes (ScProbe_MotionReq) and Training calls it through that hook too: check the bytes after it.
@@ -357,10 +376,10 @@ static void EwTick(void) {
         if (combo && !was) tPress = now | 1;
         padPrev = pb;
     } else { padPrev = 0; tPress = 0; }
-    if (swPend == 2 && now - tSw < 1500 && swCtrl && EwPlayerCtrl() == swCtrl) {  // every frame while our swap move plays: keep the request posted
-        uint8_t pend = 1; uint32_t cur = 0;
-        if (EwRd(swCtrl + 0xA40, &pend, 1) && !pend) { __try { cur = IhReadAction(swCtrl); } __except (EXCEPTION_EXECUTE_HANDLER) { cur = 0; }
-            if (cur == swId && EwSwapRequest(swCtrl, swSlot) > 0) ++swReq; }
+    if (swPend == 2 && !swReq && now - tSw < 1500 && swCtrl && EwPlayerCtrl() == swCtrl) {  // first frame our swap move is current: swap as its start does
+        uint32_t cur = 0; __try { cur = IhReadAction(swCtrl); } __except (EXCEPTION_EXECUTE_HANDLER) { cur = 0; }
+        if (cur == swId) { const int r = EwSwapNow(swCtrl, swSlot); swReq = 1;
+            Log("EXTRA WEAPONS: R1 + up: swap move %u is playing - the game's swap routine run: %s", swId, r > 0 ? "weapon in hand changed" : r < 0 ? "game code differs / fault" : "weapon in hand unchanged"); }
     }
     if (now - last < 50) return;
     last = now;
@@ -410,7 +429,7 @@ static void EwTick(void) {
     if (swPend == 2 && ((pcOk && (active != swActive || style != swStyle)) || now - tSw >= 1500)) {  // result of our swap-move start
         const int took = pcOk && style == swStyle && active != swActive;
         uint64_t ad = 0, fl = 0; if (swCtrl && Rd64(swCtrl + 0x260, &ad) && ad) Rd64(ad + 0x48, &fl);
-        Log("EXTRA WEAPONS: R1 + up: %s (swap move %u from move %u, %u ms; request posted again %d time(s); current move flags %llX)", took ? "SWAPPED" : "the game did not swap",
+        Log("EXTRA WEAPONS: R1 + up: %s (swap move %u from move %u, %u ms; swap routine run %d; current move flags %llX)", took ? "SWAPPED" : "the game did not swap",
             swId, swFrom, (unsigned)(now - tSw), swReq, (unsigned long long)fl);
         if (!took && swStyle >= 0) { g_ew_swCand[swStyle] ^= 1; Log("EXTRA WEAPONS: R1 + up: next press tries %s swap move %u", kEwStyleKey[swStyle], kEwSwapAct[swStyle][g_ew_swCand[swStyle]]); }
         swPend = 0; tChange = now;
