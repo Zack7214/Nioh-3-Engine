@@ -61,10 +61,10 @@ bool EwChange(int item, int dir) {  // dir 0 = A
         else snprintf(g_msg, sizeof g_msg, "Extra weapon slots OFF. Weapons 1 and 2 go back into the game's two slots when you close the menu. Saved.");
         return true;
     }
-    if (item == kItEwCtrl) {  // human 2026-12-06: Cycle (the game's swap 1 -> 2 -> 3) or Direct (R1 / RB + d-pad right = weapon 3)
+    if (item == kItEwCtrl) {  // human 2026-12-06: Cycle (the game's swap 1 -> 2 -> 3) or Direct (R1 / RB + d-pad up = weapon 3)
         const int now = EwSet(3, !(EwGet(3) > 0));
         Log("Rematch: menu Extra weapon slots control %s", now > 0 ? "Direct" : "Cycle");
-        if (now > 0) snprintf(g_msg, sizeof g_msg, "Direct: the game's weapon swap goes between weapons 1 and 2; R1 / RB + d-pad right goes straight to weapon 3 (again: back). Saved.");
+        if (now > 0) snprintf(g_msg, sizeof g_msg, "Direct: the game's weapon swap goes between weapons 1 and 2; R1 / RB + d-pad up goes straight to weapon 3 (again: back). Saved.");
         else snprintf(g_msg, sizeof g_msg, "Cycle: the game's weapon swap goes 1 -> 2 -> 3 -> 1. Saved.");
         return true;
     }
@@ -105,7 +105,7 @@ bool EwRowText(int item, bool sel, const char* mk, char* buf, size_t n, uint32_t
     }
     if (item == kItEwCtrl) {
         const int c = EwGet(3);
-        snprintf(buf, n, "%s Swap control: %s   A / Left / Right", mk, c > 0 ? "Direct (R1 / RB + right = weapon 3)" : c == 0 ? "Cycle (weapon swap 1 -> 2 -> 3)" : "(update Nioh3Training)");
+        snprintf(buf, n, "%s Swap control: %s   A / Left / Right", mk, c > 0 ? "Direct (R1 / RB + up = weapon 3)" : c == 0 ? "Cycle (weapon swap 1 -> 2 -> 3)" : "(update Nioh3Training)");
         *color = sel ? cWhite : c < 0 ? cDim : cGray;
         return true;
     }
@@ -143,7 +143,7 @@ const char* EwFooter(int item) {
                "is replaced by the next one). The swap button itself is not changed. Solo only. OFF (default): weapons 1 and 2 come back. Saved.";
     if (item == kItEwCtrl)
         return "Cycle (default): the game's weapon swap goes 1 -> 2 -> 3 -> 1. Direct: the game's weapon swap goes between weapons 1 and 2, and "
-               "R1 / RB + d-pad right goes straight to weapon 3 with the game's swap; press it again to go back. Saved.";
+               "R1 / RB + d-pad up goes straight to weapon 3 with the game's swap; press it again to go back. Saved.";
     if (item == kItEwStyle) return "Which list the rows below show: Samurai or Ninja. Each style has its own weapons; a weapon must be usable in that style.";
     if (item >= kItEwPosBase && item < kItEwPosBase + EW_MAXPOS)
         return "Weapons 1 / 2: your two game slots (change them in the game's equipment menu). Weapon 3: Left / Right picks one of your weapons "

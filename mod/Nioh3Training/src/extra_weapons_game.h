@@ -24,7 +24,7 @@
 #include "extra_weapons.h"
 
 static volatile LONG g_ew_on, g_ew_restore[2];
-static volatile LONG g_ew_ctrl;                // [ExtraWeapons] Control: 0 = Cycle (the game's swap 1 -> 2 -> 3), 1 = Direct (R1 / RB + d-pad right = weapon 3)
+static volatile LONG g_ew_ctrl;                // [ExtraWeapons] Control: 0 = Cycle (the game's swap 1 -> 2 -> 3), 1 = Direct (R1 / RB + d-pad up = weapon 3)
 static int g_ew_settle = 1000;
 static EwKey g_ew_key[2][EW_MAXPOS];          // game thread only
 static int g_ew_loaded[2][2] = {{-1, -1}, {-1, -1}};
@@ -59,7 +59,7 @@ static void EwLoadIni(const char* ini) {
         GetPrivateProfileStringA("ExtraWeapons", k, "", v, sizeof v, ini);
         n[s] += EwKeyParse(v, &g_ew_key[s][p]);
     }
-    Log("EXTRA WEAPONS: [ExtraWeapons] Control %s", g_ew_ctrl ? "1 = Direct (R1 / RB + d-pad right goes to weapon 3)" : "0 = Cycle (the game's swap: 1 -> 2 -> 3)");
+    Log("EXTRA WEAPONS: [ExtraWeapons] Control %s", g_ew_ctrl ? "1 = Direct (R1 / RB + d-pad up goes to weapon 3)" : "0 = Cycle (the game's swap: 1 -> 2 -> 3)");
     Log("EXTRA WEAPONS: [ExtraWeapons] Enabled %d, SettleMs %d, ring Samurai %d / Ninja %d weapons, restore pending %d / %d%s", (int)g_ew_on, g_ew_settle,
         n[0], n[1], (int)g_ew_restore[0], (int)g_ew_restore[1], g_ew_on ? "" : " (off: the game is not touched)");
 }
@@ -294,7 +294,7 @@ static __attribute__((noinline)) int EwEquip(uint64_t ctx, uint64_t inv, int set
         before == EW_NONE ? "empty" : before < g_ew_n ? EwLogName(g_ew_ids[before]) : "?", pos + 1, EwLogName(id), idx, id, why, ok ? "" : " - FAILED (slot did not change as expected)");
     return ok;
 }
-// ---- Control Direct: R1 / RB + d-pad right goes straight to weapon 3 (human 2026-12-06) ------------------------------------------------
+// ---- Control Direct: R1 / RB + d-pad up goes straight to weapon 3 (human 2026-12-06) ------------------------------------------------
 // The pad is only READ (xinput snapshot, nothing masked, changed or sent). Weapon 3 is loaded into the put-away slot with the game's equip
 // routine, then the game's own weapon-swap move is started on the player (SetActionID forced transition 66C4A8, the routine the mod uses for
 // boss moves). The start of a swap move runs the game's swap code itself (8457D0: swap flag bit 9 -> 846FBC request -> 845970 at the swap
@@ -315,7 +315,8 @@ static uint64_t EwPlayerCtrl(void) {  // [[actor+0x3B0]+8], whose +0xE0 is the a
 static int EwHitAct(uint32_t a) { return (a >= 1470 && a <= 1480) || (a >= 4000 && a < 4200) || (a >= 10000 && a < 10200) || a == 6328; }  // hit reactions, downs, grabs
 // start the game's swap move; 0 = started, else why not (text)
 static const char* EwStartSwap(int style, uint64_t* ctrlOut, uint32_t* curOut, uint32_t* idOut) {
-    if (!EwBytes(B + Grva(0x66C4A8), "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 40")) return "game code differs (move start 66C4A8)";
+    // Boss Rematch hooks the first 10 bytes (ScProbe_MotionReq) and Training calls it through that hook too: check the bytes after it.
+    if (!EwBytes(B + Grva(0x66C4A8) + 15, "48 8B 01 41 8B D8 0F 29 74 24 30 8B FA")) return "game code differs (move start 66C4A8)";
     if (!EwBytes(B + Grva(0x8458EC), "48 8B 81 E8 00 00 00 48 85 C0 74 16")) return "game code differs (swap check 8458EC)";
     const uint64_t ctrl = EwPlayerCtrl();
     if (!ctrl) return "no player";
@@ -341,9 +342,9 @@ static void EwTick(void) {
     static DWORD tPress, tSw; static int swPend, swActive, swStyle; static uint16_t padPrev; static uint32_t swFrom, swId; static uint64_t swCtrl;
     const DWORD now = GetTickCount();
     const int on = g_ew_on != 0, direct = on && g_ew_ctrl == 1;
-    if (direct && g_ew_status == 0) {  // R1 / RB + d-pad right, read every pump tick (a quick tap is shorter than the 50 ms tick below); read only
+    if (direct && g_ew_status == 0) {  // R1 / RB + d-pad up, read every pump tick (a quick tap is shorter than the 50 ms tick below); read only
         const uint16_t pb = (uint16_t)EwPadButtons();
-        const int combo = (pb & 0x0200) && (pb & 0x0008), was = (padPrev & 0x0200) && (padPrev & 0x0008);
+        const int combo = (pb & 0x0200) && (pb & 0x0001), was = (padPrev & 0x0200) && (padPrev & 0x0001);  // RB + d-pad up (human 2026-12-06: up, not right)
         if (combo && !was) tPress = now | 1;
         padPrev = pb;
     } else { padPrev = 0; tPress = 0; }
@@ -391,16 +392,16 @@ static void EwTick(void) {
             whyLast = why;
         }
     }
-    if (tPress && (why || !pcOk)) { Log("EXTRA WEAPONS: R1 + right ignored (%s)", !pcOk ? "no player / style changing" : "paused, menu, online, slots 3 / 4 or arena trip"); tPress = 0; }
+    if (tPress && (why || !pcOk)) { Log("EXTRA WEAPONS: R1 + up ignored (%s)", !pcOk ? "no player / style changing" : "paused, menu, online, slots 3 / 4 or arena trip"); tPress = 0; }
     if (swPend == 2 && ((pcOk && (active != swActive || style != swStyle)) || now - tSw >= 1500)) {  // result of our swap-move start
         const int took = pcOk && style == swStyle && active != swActive;
         uint64_t ad = 0, fl = 0; if (swCtrl && Rd64(swCtrl + 0x260, &ad) && ad) Rd64(ad + 0x48, &fl);
-        Log("EXTRA WEAPONS: R1 + right: %s (swap move %u from move %u, %u ms; current move flags %llX)", took ? "SWAPPED" : "the game did not swap",
+        Log("EXTRA WEAPONS: R1 + up: %s (swap move %u from move %u, %u ms; current move flags %llX)", took ? "SWAPPED" : "the game did not swap",
             swId, swFrom, (unsigned)(now - tSw), (unsigned long long)fl);
-        if (!took && swStyle >= 0) { g_ew_swCand[swStyle] ^= 1; Log("EXTRA WEAPONS: R1 + right: next press tries %s swap move %u", kEwStyleKey[swStyle], kEwSwapAct[swStyle][g_ew_swCand[swStyle]]); }
+        if (!took && swStyle >= 0) { g_ew_swCand[swStyle] ^= 1; Log("EXTRA WEAPONS: R1 + up: next press tries %s swap move %u", kEwStyleKey[swStyle], kEwSwapAct[swStyle][g_ew_swCand[swStyle]]); }
         swPend = 0; tChange = now;
     }
-    if (swPend == 1 && now - tSw >= 1000) { Log("EXTRA WEAPONS: R1 + right: weapon 3 loaded, but no swap started (gave up)"); swPend = 0; tChange = now; }
+    if (swPend == 1 && now - tSw >= 1000) { Log("EXTRA WEAPONS: R1 + up: weapon 3 loaded, but no swap started (gave up)"); swPend = 0; tChange = now; }
     const int pressNow = direct && tPress && !why && pcOk && !swPend && now - tEquip >= EW_FOLLOW_GAP;
     const int actNow = !swPend && acting && !why && now - tChange >= (DWORD)(on ? EW_FOLLOW_MS : g_ew_settle) && now - tEquip >= (DWORD)(on ? EW_FOLLOW_GAP : 400);
     static DWORD tSnap;
@@ -424,23 +425,23 @@ static void EwTick(void) {
     st.nat[0] = n0; st.nat[1] = n1; st.active = active; st.loaded[0] = g_ew_loaded[style][0]; st.loaded[1] = g_ew_loaded[style][1];
     EwSync(&st);
     g_ew_loaded[style][0] = st.loaded[0]; g_ew_loaded[style][1] = st.loaded[1];
-    if (swPend == 1 || pressNow) {  // Control Direct: R1 + right
+    if (swPend == 1 || pressNow) {  // Control Direct: R1 + up
         EwPlan dp = EwDirectPress(&st);
         if (pressNow) tPress = 0;
         if (swPend == 1 && dp.op != EW_OP_SWAP) { if (why || !pcOk || now - tSw < 1000) return; }  // weapon 3 not in the put-away slot yet
-        if (dp.op == EW_OP_NONE) { Log("EXTRA WEAPONS: R1 + right: no %s weapon 3 picked (Player > Extra weapon slots)", kEwStyleKey[style]); swPend = 0; return; }
+        if (dp.op == EW_OP_NONE) { Log("EXTRA WEAPONS: R1 + up: no %s weapon 3 picked (Player > Extra weapon slots)", kEwStyleKey[style]); swPend = 0; return; }
         if (dp.op == EW_OP_EQUIP) {
             tEquip = now; tChange = now;
-            if (EwEquip(ctx, inv, style, dp.slot, 0, dp.idx, dp.pos, "R1 + right: weapon 3 first, the game's swap follows") > 0) {
+            if (EwEquip(ctx, inv, style, dp.slot, 0, dp.idx, dp.pos, "R1 + up: weapon 3 first, the game's swap follows") > 0) {
                 g_ew_loaded[style][dp.slot] = 2; swPend = 1; tSw = now;
             }
             return;
         }
         uint64_t c = 0; uint32_t cur = 0, id = 0;
         const char* no = EwStartSwap(style, &c, &cur, &id);
-        if (no) { Log("EXTRA WEAPONS: R1 + right: no swap - %s (move %u)", no, cur); swPend = 0; tChange = now; return; }
+        if (no) { Log("EXTRA WEAPONS: R1 + up: no swap - %s (move %u)", no, cur); swPend = 0; tChange = now; return; }
         uint64_t ad = 0, fl = 0; if (c && Rd64(c + 0x260, &ad) && ad) Rd64(ad + 0x48, &fl);
-        Log("EXTRA WEAPONS: R1 + right: %s swap move %u started from move %u (started move flags %llX, swap flag %d)", kEwStyleKey[style], id, cur,
+        Log("EXTRA WEAPONS: R1 + up: %s swap move %u started from move %u (started move flags %llX, swap flag %d)", kEwStyleKey[style], id, cur,
             (unsigned long long)fl, (int)((fl >> 9) & 1));
         swPend = 2; tSw = now; swCtrl = c; swFrom = cur; swId = id; swStyle = style; swActive = active;
         return;
@@ -479,7 +480,7 @@ N3T_API int Nioh3Training_EwSet(int what, int v) {
     if (what == 3) {  // Control: 0 Cycle, 1 Direct
         InterlockedExchange(&g_ew_ctrl, v == 1 ? 1 : 0);
         if (g_ew_ini[0]) WritePrivateProfileStringA("ExtraWeapons", "Control", g_ew_ctrl ? "1" : "0", g_ew_ini);
-        Log("EXTRA WEAPONS: Control %s (mod menu)", g_ew_ctrl ? "Direct: the game's swap 1 <-> 2, R1 / RB + d-pad right = weapon 3" : "Cycle: the game's swap 1 -> 2 -> 3");
+        Log("EXTRA WEAPONS: Control %s (mod menu)", g_ew_ctrl ? "Direct: the game's swap 1 <-> 2, R1 / RB + d-pad up = weapon 3" : "Cycle: the game's swap 1 -> 2 -> 3");
         return (int)g_ew_ctrl;
     }
     if (what == 1) {

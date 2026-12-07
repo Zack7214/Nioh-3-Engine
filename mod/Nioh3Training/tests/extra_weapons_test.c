@@ -55,7 +55,7 @@ int main(void) {
     p = EwFollow(&s); expect(p.op == EW_OP_NONE, "one weapon only: nothing");
     s = St(100, 101, 102, 100, 101, 7); p = EwFollow(&s); expect(p.op == EW_OP_NONE, "unknown hands slot: nothing");
 
-    // ---- Control Direct: the game's swap stays 1 <-> 2, R1 + right goes to weapon 3 and back
+    // ---- Control Direct: the game's swap stays 1 <-> 2, R1 + up goes to weapon 3 and back
     s = St(100, 101, 102, 100, 101, 0);
     p = EwPlanTickMode(&s, 1, 0, 1); expect(p.op == EW_OP_NONE, "direct: A in hand, B put away: nothing");
     s = St(100, 101, 102, 100, 102, 0);          // came back from C to A: B goes back into the put-away slot

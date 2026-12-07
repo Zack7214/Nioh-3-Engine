@@ -127,9 +127,9 @@ static inline EwPlan EwFollow(const EwState* s) {
     r.op = EW_OP_EQUIP; r.slot = x; r.idx = s->ring[t]; r.pos = t;
     return r;
 }
-// ---- Control = Direct (human 2026-12-06: "R1+Dpad right goes directly into the 3rd weapon slot") --------------------------------------
+// ---- Control = Direct (human 2026-12-06: "R1+Dpad right (later: up) goes directly into the 3rd weapon slot") --------------------------------------
 // The game's own swap stays between weapons 1 and 2: holding weapon 1 or 2, the put-away slot keeps the other of the two. Holding
-// weapon 3 (reached with R1 + right), the put-away slot keeps the weapon you came from, so the game's swap goes back to it.
+// weapon 3 (reached with R1 + up), the put-away slot keeps the weapon you came from, so the game's swap goes back to it.
 static inline EwPlan EwFollowDirect(const EwState* s) {
     EwPlan r = {EW_OP_NONE, -1, EW_NONE, -1};
     if (s->active != 0 && s->active != 1) return r;
@@ -140,7 +140,7 @@ static inline EwPlan EwFollowDirect(const EwState* s) {
     r.op = EW_OP_EQUIP; r.slot = x; r.idx = s->ring[t]; r.pos = t;
     return r;
 }
-// R1 + right pressed: EW_OP_EQUIP = load weapon 3 into the put-away slot first; EW_OP_SWAP = start the game's swap now (the put-away
+// R1 + up pressed: EW_OP_EQUIP = load weapon 3 into the put-away slot first; EW_OP_SWAP = start the game's swap now (the put-away
 // slot already holds weapon 3, or weapon 3 is in your hands and the put-away slot holds the weapon you came from); NONE = no weapon 3.
 enum { EW_OP_SWAP = 4 };
 static inline EwPlan EwDirectPress(const EwState* s) {
